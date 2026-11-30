@@ -1,15 +1,20 @@
 <!DOCTYPE html>
 <html lang="en">
-<meta name="google-site-verification" content="mnUj-deodrkvD1YBXrJ0_iDtkAUtn-zxnIfYks6M-04" />
+<head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Solli-Games | Play Beyond Limits</title>
-<meta name="description" content="Solli-Games — 14 solo mini-games, live multiplayer servers, SI Coins, game passes and Google sign-in.">
+<meta name="description" content="Solli-Games — 15 solo mini-games, a Chess Arena with full-rules chess and mate puzzles, live multiplayer servers, SI Coins, game passes and Google sign-in.">
 <meta name="theme-color" content="#090b14">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23ffd76a'/><stop offset='1' stop-color='%23d98e04'/></linearGradient></defs><circle cx='32' cy='32' r='28' fill='url(%23g)' stroke='%238a5a00' stroke-width='3'/><text x='32' y='44' text-anchor='middle' font-family='Arial Black,Arial' font-size='30' font-weight='900' fill='%237a4a00'>J</text></svg>">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
+<noscript><div style="position:fixed;top:0;left:0;right:0;z-index:9999;padding:14px 18px;background:#ffd166;color:#1a1300;font:600 15px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center">Solli-Games needs JavaScript to run. If you are seeing this inside a file preview, open the file in a browser such as Chrome, Safari or Firefox.</div></noscript>
+<script>
+/* v9: apply the saved theme before the first paint, so light-mode players never see a dark flash. */
+(function(){try{var s=JSON.parse(localStorage.getItem("sgSettings")||"{}");if(s.mode==="light"||(s.mode==="system"&&!window.matchMedia("(prefers-color-scheme: dark)").matches))document.body.classList.add("light")}catch(e){}})();
+</script>
 <div class="app">
 
   <aside class="sidebar" id="sidebar">
@@ -30,6 +35,7 @@
     <nav class="nav" aria-label="Main navigation">
       <button class="nav-btn active" data-page="home"><span class="nav-icon">⌂</span><span class="nav-label">Home</span></button>
       <button class="nav-btn" data-page="games"><span class="nav-icon">▦</span><span class="nav-label">Solo Arcade</span></button>
+      <button class="nav-btn" data-page="chess"><span class="nav-icon">♞</span><span class="nav-label">Chess Arena</span></button>
       <button class="nav-btn" data-page="multi"><span class="nav-icon">≋</span><span class="nav-label">Multiplayer</span></button>
       <button class="nav-btn" data-page="leaderboard"><span class="nav-icon">♛</span><span class="nav-label">Leaderboard</span></button>
       <button class="nav-btn" data-page="shop"><span class="nav-icon">◈</span><span class="nav-label">SI Coin Shop</span></button>
@@ -57,6 +63,7 @@
         <span class="search-icon">⌕</span>
         <input id="searchInput" type="search" placeholder="Search games…  ( / )" aria-label="Search games">
       </div>
+      <button class="btn icon-btn" id="themeBtn" type="button" aria-label="Switch to light mode" title="Switch to light mode">☀️</button>
       <span class="coin-pill" id="topCoins" title="SI Coins"></span>
       <button class="top-avatar" id="topAvatar" data-page="profile" aria-label="Open player profile">S</button>
     </header>
@@ -69,7 +76,7 @@
           <div class="hero-copy">
             <div class="eyebrow"><span class="live-dot"></span> SOLO + MULTIPLAYER · SI COINS · LIVE SERVERS</div>
             <h1>PLAY BEYOND<br><span class="gradient-text">LIMITS.</span></h1>
-            <p>14 solo games work offline. Jump on a multiplayer server to duel friends in real time — Tic-Tac-Toe, RPS, Reaction and Blue Lock Penalty duels.</p>
+            <p>15 solo games work offline — including Grandmaster Chess vs the computer. Jump on a multiplayer server to duel friends in real time — Tic-Tac-Toe, RPS, Reaction and Blue Lock Penalty duels.</p>
             <div class="hero-actions">
               <button class="btn btn-primary" data-page="games">Play Solo · Offline ↗</button>
               <button class="btn btn-primary" data-page="multi">Multiplayer · Servers ≋</button>
@@ -95,8 +102,14 @@
         <div class="stat-grid">
           <div class="stat-card"><div class="stat-top">SI COINS EARNED</div><div class="stat-number" id="statCoins"></div><div class="stat-note">Spend them in the shop</div></div>
           <div class="stat-card"><div class="stat-top">PERSONAL BEST</div><div class="stat-number" id="statBest">0</div><div class="stat-note">Your highest score</div></div>
-          <div class="stat-card"><div class="stat-top">GAMES TO EXPLORE</div><div class="stat-number" id="statGames">14</div><div class="stat-note">Solo + 4 PvP modes</div></div>
+          <div class="stat-card"><div class="stat-top">GAMES TO EXPLORE</div><div class="stat-number" id="statGames">15</div><div class="stat-note">Solo + 4 PvP modes</div></div>
         </div>
+
+        <button class="arena-banner" type="button" data-page="chess">
+          <span class="arena-icon" aria-hidden="true">♞</span>
+          <span class="arena-text"><strong>Chess Arena</strong><span id="homeChessLine">Play the computer or a friend, solve mate puzzles and build your rating.</span></span>
+          <span class="arena-cta">Enter ↗</span>
+        </button>
 
         <div class="section-head"><div><h2>Featured games</h2><p>Pick your next challenge.</p></div><button class="text-link" data-page="games">View all ↗</button></div>
         <div class="game-grid" id="featuredGrid"></div>
@@ -112,10 +125,35 @@
           <button class="filter-btn active" data-filter="all">All games</button>
           <button class="filter-btn" data-filter="arcade">Arcade</button>
           <button class="filter-btn" data-filter="puzzle">Puzzle</button>
+          <button class="filter-btn" data-filter="strategy">Strategy</button>
           <button class="filter-btn" data-filter="football">Football</button>
         </div>
         <div class="game-grid" id="allGames"></div>
         <div class="panel hidden" id="noGames"><div class="empty-state">No games match that search. Try another word.</div></div>
+      </section>
+
+      <!-- CHESS ARENA (v9) -->
+      <section class="page" id="page-chess">
+        <div class="section-head chess-head">
+          <div><h2>Chess Arena</h2><p>Play the computer or a friend, solve mate puzzles and grow your rating.</p></div>
+          <div class="seg chess-tabs" role="group" aria-label="Chess activity">
+            <button type="button" class="seg-btn" data-chtab="play" aria-pressed="true">♞ Play</button>
+            <button type="button" class="seg-btn" data-chtab="puzzles" aria-pressed="false">🧩 Puzzles</button>
+          </div>
+        </div>
+        <div class="panel chess-panel"><div id="chessMount"></div></div>
+        <div class="stat-grid four">
+          <div class="stat-card"><div class="stat-top">ARENA RATING</div><div class="stat-number" id="chessRating">800</div><div class="stat-note" id="chessRank">Novice</div></div>
+          <div class="stat-card"><div class="stat-top">VS COMPUTER</div><div class="stat-number" id="chessRecord">0 / 0 / 0</div><div class="stat-note">Wins / draws / losses</div></div>
+          <div class="stat-card"><div class="stat-top">WIN STREAK</div><div class="stat-number" id="chessStreak">0</div><div class="stat-note" id="chessBestStreak">Best streak: 0</div></div>
+          <div class="stat-card"><div class="stat-top">PUZZLES SOLVED</div><div class="stat-number" id="chessPuzzleCount">0 / 12</div><div class="stat-note">Mate in 1 and mate in 2</div></div>
+        </div>
+        <div class="panel">
+          <h3>🎨 Board style</h3>
+          <p class="panel-sub">Pick a board — it is saved with your settings and looks the same in light and dark mode.</p>
+          <div class="board-themes" id="boardThemes" role="group" aria-label="Board theme"></div>
+          <div class="setting-row"><div><div class="setting-name">Show legal moves</div><div class="setting-desc">Dots on the squares the selected piece can move to.</div></div><label class="switch"><input id="legalToggle" type="checkbox" checked aria-label="Show legal moves"><span class="switch-track"></span></label></div>
+        </div>
       </section>
 
       <!-- MULTIPLAYER -->
@@ -124,7 +162,7 @@
 
         <div class="panel hidden" id="mpSetup">
           <h3>🔌 Multiplayer is not connected yet</h3>
-          <p class="panel-sub">Real servers need Supabase (free). Paste your <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> at the top of app.js, run the rooms SQL, and use Live Server (http://). Until then, Solo Arcade works offline.</p>
+          <p class="panel-sub">Real servers need Supabase (free). Paste your <b>SUPABASE_URL</b> and <b>SUPABASE_ANON_KEY</b> at the top of app.js, run <b>supabase-setup.sql</b> (Supabase → SQL Editor), and use Live Server (http://). Until then, Solo Arcade works offline.</p>
         </div>
 
         <div id="mpLobby" class="hidden">
@@ -226,10 +264,11 @@
               <button class="btn btn-small" data-auth-btn>Sign in</button>
             </div>
           </div>
-          <div class="stat-grid">
+          <div class="stat-grid four">
             <div class="stat-card"><div class="stat-top">SI COINS</div><div class="stat-number" id="profileCoins"></div></div>
             <div class="stat-card"><div class="stat-top">PERSONAL BEST</div><div class="stat-number" id="profileBest">0</div></div>
             <div class="stat-card"><div class="stat-top">ROUNDS PLAYED</div><div class="stat-number" id="profilePlayed">0</div></div>
+            <div class="stat-card"><div class="stat-top">CHESS RATING</div><div class="stat-number" id="profileChess">800</div><div class="stat-note" id="profileChessRank">Novice</div></div>
           </div>
         </div>
         <div class="panel">
@@ -296,12 +335,23 @@
 
       <!-- ADMIN -->
       <section class="page" id="page-admin">
-        <div class="section-head"><div><h2>Admin Control</h2><p>Click a player to manage gifts, passes, bans and view their profile.</p></div></div>
+        <div class="section-head"><div><h2>Admin Control</h2><p>See who is on the site right now, check global players, and manage accounts (gifts, passes, bans).</p></div></div>
         <div class="stat-grid">
-          <div class="stat-card"><div class="stat-top">ACCOUNTS</div><div class="stat-number" id="adAccounts">0</div></div>
+          <div class="stat-card"><div class="stat-top">ONLINE NOW</div><div class="stat-number" id="adOnline">—</div></div>
+          <div class="stat-card"><div class="stat-top">ACCOUNTS (THIS DEVICE)</div><div class="stat-number" id="adAccounts">0</div></div>
           <div class="stat-card"><div class="stat-top">SI COINS IN ECONOMY</div><div class="stat-number" id="adCoins">0</div></div>
           <div class="stat-card"><div class="stat-top">ROUNDS PLAYED</div><div class="stat-number" id="adRounds">0</div></div>
           <div class="stat-card"><div class="stat-top">BANNED</div><div class="stat-number" id="adBanned">0</div></div>
+        </div>
+        <div class="panel">
+          <h3>🟢 Live now — who's using the site</h3>
+          <p class="panel-sub" id="liveNote">Loading live visitors…</p>
+          <table class="leader-table"><thead><tr><th>PLAYER</th><th>PAGE</th><th>GAME</th><th>LAST SEEN</th></tr></thead><tbody id="liveRows"></tbody></table>
+        </div>
+        <div class="panel">
+          <h3>🌍 Global players (signed in + synced)</h3>
+          <p class="panel-sub" id="globalNote">Loading global players…</p>
+          <table class="leader-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>SI COINS</th><th>BEST SCORE</th><th>ACTIVE</th></tr></thead><tbody id="globalRows"></tbody></table>
         </div>
         <div class="panel">
           <h3>Accounts</h3>
@@ -310,7 +360,7 @@
         </div>
         <div class="panel">
           <h3>Change admin password</h3>
-          <p class="panel-sub">Stored on this device only.</p>
+          <p class="panel-sub">Hashed on this device only (client-side — see README security note).</p>
           <div class="game-controls" style="justify-content:flex-start">
             <input class="game-input" id="adNewPass" type="password" placeholder="New password" aria-label="New admin password">
             <button class="btn btn-primary" id="adSavePass">Save password</button>
@@ -360,7 +410,7 @@
       <p class="form-error hidden" id="adminError" role="alert"></p>
       <button class="btn btn-primary btn-block" type="submit">Unlock panel ↗</button>
     </form>
-    <p class="auth-note">Default password: <b>solli-admin</b> — change it inside the panel.</p>
+    <p class="auth-note">Use your configured password. Live visitor data additionally requires an authorised Supabase account.</p>
   </div>
 </div>
 
@@ -383,7 +433,7 @@
     <div class="setting-row"><div><div class="setting-name">Game access (pass)</div><div class="setting-desc">Grant or revoke a permanent pass.</div></div>
       <span style="display:flex;gap:6px"><select class="game-input" id="pmPassSel" style="width:auto;min-height:38px;padding:8px"></select><button class="btn btn-primary btn-small" id="pmGrant">Grant</button><button class="btn btn-small" id="pmRevoke">Revoke</button></span></div>
     <div class="setting-row"><div><div class="setting-name">Moderation</div><div class="setting-desc">Ban blocks sign-in · VIP shows a badge.</div></div>
-      <span style="display:flex;gap:6px"><button class="btn btn-small" id="pmVip">Make VIP</button><button class="btn btn-small" id="pmBan" style="border-color:var(--danger);color:var(--danger)">Ban</button></span></div>
+      <span style="display:flex;gap:6px"><button class="btn btn-small" id="pmVip">Make VIP</button><button class="btn btn-small" id="pmBan" style="border-color:var(--danger);color:var(--danger-ink,var(--danger))">Ban</button></span></div>
   </div>
 </div>
 
@@ -399,6 +449,6 @@
 
 <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="app.js"></script>
+<script src="app.js?v=10.1"></script>
 </body>
 </html>
