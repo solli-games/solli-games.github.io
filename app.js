@@ -1,4 +1,4 @@
-/* SOLLI-GAMES — app.js v10 (solo + multiplayer + Chess Arena page + admin live presence; v10: pixel-art Blue Lock duel, Neon Dash levels, shared round card) */
+/* SOLLI-GAMES — app.js v11 (solo + multiplayer + Chess Arena page + admin live presence; v11: Google sign-in that comes back to the site, progress saved in the account, sturdier servers, 3D chess, Blue Lock match) */
 "use strict";
 
 /* ======= PASTE YOUR SUPABASE KEYS HERE (auth + multiplayer + leaderboard) ======= */
@@ -62,7 +62,7 @@ function coin(size = 16) {
 
 /* ---------- Data ---------- */
 const GAMES = [
-  {id:"bluelock", title:"Blue Lock: Striker Duel", category:"football", tag:"STRIKER SHOWDOWN", symbol:"⚽", d1:"🔥", d2:"🏆", description:"Pixel-art duel seen from behind your striker: aim, charge and shoot, then dive to save. 6 strikers, Flow State, 5 rounds.", a:"#0d2f55", b:"#0a1428", glow:"rgba(59,130,246,.5)"},
+  {id:"bluelock", title:"Blue Lock: Rival Battle", category:"football", tag:"EGOIST FOOTBALL", symbol:"⚽", d1:"🔥", d2:"🏆", description:"Pixel-art football. Play a real 4-a-side match as the striker — run, pass, tackle, shoot, first to 5 goals — or take the Striker Duel penalties. 6 strikers, Flow State.", a:"#0d2f55", b:"#0a1428", glow:"rgba(59,130,246,.5)"},
   {id:"chess", title:"Grandmaster Chess", category:"strategy", tag:"FULL-RULES CHESS", symbol:"♞", d1:"♜", d2:"♛", description:"Full-rules chess vs the computer (3 levels) or a friend, plus mate puzzles and your own rating — in the Chess Arena.", a:"#3a2a12", b:"#1a1430", glow:"rgba(250,204,21,.45)"},
   {id:"geometry", title:"Neon Dash: Geometry Rush", category:"arcade", tag:"RHYTHM RUNNER", symbol:"▲", d1:"🎵", d2:"✨", description:"Three fast levels of spikes, pads, rings and ship flights. Hold to jump — one touch and you start again.", a:"#152f55", b:"#422080", glow:"rgba(34,211,238,.45)"},
   {id:"flappy",   title:"Sky Flap",                category:"arcade", tag:"ONE-TAP FLYER", symbol:"🐦", d1:"☁️", d2:"🪽", description:"Tap to flap through neon gates. One touch and it's over.", a:"#0d3a52", b:"#123055", glow:"rgba(103,232,249,.45)"},
@@ -79,7 +79,7 @@ const GAMES = [
   {id:"scramble", title:"Word Forge",              category:"puzzle", tag:"WORD GAME",     symbol:"✎", d1:"🔤", d2:"✨", description:"Forge the scrambled letters back into words.", a:"#0d3a3a", b:"#12182b", glow:"rgba(34,211,238,.35)"}
 ];
 const GAME_SYMBOLS = Object.fromEntries(GAMES.map(g => [g.id, g.symbol]));
-const MP_GAMES = { ttt:"Tic-Tac-Toe Duel", rps:"RPS Duel", reaction:"Reaction Duel", bluelock:"Penalty Duel" };
+const MP_GAMES = { chess:"Chess Duel", ttt:"Tic-Tac-Toe Duel", rps:"RPS Duel", reaction:"Reaction Duel", bluelock:"Penalty Duel" };
 const PAGE_LABELS = { home:"Gaming Universe", games:"Solo Arcade", chess:"Chess Arena", multi:"Multiplayer Arena", leaderboard:"Leaderboard", shop:"SI Coin Shop", profile:"Player Profile", settings:"Settings", admin:"Admin Control" };
 const ACCENTS = { purple:["#a78bfa","167,139,250"], cyan:["#22d3ee","34,211,238"], pink:["#f472b6","244,114,182"], green:["#4ade80","74,222,128"] };
 const CHESS_BOARDS = {
@@ -107,6 +107,15 @@ const SHOP = {
 /* ---------- Supabase ---------- */
 const urlOK = /^https:\/\/[a-z0-9-]+\.supabase\.co/i.test(SUPABASE_URL);
 const keyOK = SUPABASE_ANON_KEY.length > 30;
+// v11: the sign-in server can send a visitor back with an error in the address (Google said no, a link ran out…).
+// Say it in a toast and tidy the address, instead of leaving the visitor on the home page with no word.
+(() => {
+  const pick = (s) => new URLSearchParams(s.replace(/^[#?]/, "")).get("error_description");
+  const why = pick(location.hash) || pick(location.search);
+  if (!why) return;
+  try { history.replaceState(null, "", location.pathname); } catch {}
+  setTimeout(() => toast("Sign-in did not finish: " + why, 8000), 700);
+})();
 const sb = (urlOK && keyOK && window.supabase) ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 const noOnline = SUPABASE_URL !== "PASTE_YOUR_SUPABASE_URL" && !sb;
 // v10: the keys are in place but the online library did not load (no internet, or a preview window). Say that, instead of asking for keys.
@@ -121,9 +130,23 @@ if (noOnline && !BOXED)
   later(() => toast(window.supabase ? "⚠️ Supabase keys look invalid — URL must be https://xxxx.supabase.co and the anon key pasted fully."
     : "You look offline — the online library could not load. Solo games and chess still work."), 900); // v9: do not blame the keys when the CDN is unreachable
 // v9: plain words when the online server cannot be reached at all (no internet, or the project URL is wrong / the project is paused)
+// v11: when the browser itself is online (and the online library came down from the internet), "check your internet connection"
+// sends people the wrong way: it is the site's server that does not answer. A free Supabase project goes to sleep after about a
+// week without visitors, and its address then stops existing until the owner wakes it.
+const netLooksFine = () => !!window.supabase && navigator.onLine !== false;
 function onlineErr(error) {
   const m = String(error?.message || error || "");
-  return /failed to fetch|networkerror|load failed|fetch failed/i.test(m) ? "the online server can't be reached — check your internet connection" : m;
+  if (!/failed to fetch|networkerror|load failed|fetch failed/i.test(m)) return m;
+  return netLooksFine() ? "the online server can't be reached. Your internet looks fine, so the site's server is asleep or gone (Settings → Check online features says more)"
+    : "the online server can't be reached — check your internet connection";
+}
+// v11: one look at the sign-in server's public settings (which sign-in methods are switched on). Asked once per visit.
+let authSettingsP = null;
+function authSettings(fresh) {
+  if (!sb) return Promise.resolve(null);
+  if (fresh || !authSettingsP) authSettingsP = fetch(SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/settings", { headers: { apikey: SUPABASE_ANON_KEY } })
+    .then((r) => r.ok ? r.json() : { failed: r.status }).catch(() => { authSettingsP = null; return { failed: "net" }; });
+  return authSettingsP;
 }
 
 /* ---------- State ---------- */
@@ -131,6 +154,7 @@ let user = read("sgUser", null);
 let sessionUser = null;
 let scores = {};
 let settings = Object.assign({ mode:"dark", accent:"purple", compact:false, motion:true, sound:true, board:"classic", legal:true }, read("sgSettings", {}));
+let settingsSeen = JSON.parse(JSON.stringify(settings));      // the settings as they were last saved or loaded: shows which ones a change touched
 let currentPage = "home", currentFilter = "all", searchText = "", currentGame = null, authMode = "signin", gameCleanup = null;
 let pmId = null;
 let mpTimer = null;
@@ -146,7 +170,7 @@ function loadScores() {
   // A personal best from the old rules could never be beaten again, so it is retired the first time v10 loads a profile.
   if (!scores.dash || typeof scores.dash !== "object") { scores.dash = {}; if (scores.best && scores.best.geometry) scores.best.geometry = 0; }
 }
-function saveScores() { write(scoresKey(), scores); }
+function saveScores() { write(scoresKey(), scores); cloudMark(); }
 loadScores();
 function bestScore(id) { return Math.max(0, Number(scores.best[id]) || 0); }
 function overallBest() { return Math.max(0, ...Object.values(scores.best || {}).map(Number)); }
@@ -221,7 +245,13 @@ function miniAvatarHTML() {
   if (sessionUser) sessionUser = u; else user = u;
   persistUser(); updateAccountUI(); toast("Profile picture removed");
 });
-function persistUser() { if (!sessionUser && user) write("sgUser", user); }
+function persistUser() {
+  if (!sessionUser) { if (user) write("sgUser", user); return; }
+  // v11: a signed-in player's picture choice is kept too (on this device and in the account)
+  const custom = sessionUser.avatar && sessionUser.avatar !== sessionUser.picture ? sessionUser.avatar : null;
+  write("sgProfile_" + sessionUser.id, { emoji: sessionUser.emoji || null, avatar: custom, none: !sessionUser.emoji && !sessionUser.avatar });
+  cloudMark();
+}
 function buildEmojiRow() {
   const row = $("#emojiRow");
   row.innerHTML = AVATAR_EMOJIS.map(em => `<button class="emoji-btn" type="button" data-emoji="${em}" aria-label="Use ${em}">${em}</button>`).join("");
@@ -257,29 +287,188 @@ function pushOnline() {
   }).then(({ error }) => { if (error) console.warn("Online sync failed:", error.message); });
 }
 function applySession(session) {
-  const u = session.user;
+  const u = session.user, meta = u.user_metadata || {};
   const candidate = {
     id: u.id,
-    name: u.user_metadata?.name || u.user_metadata?.full_name || (u.email || "Player").split("@")[0],
+    name: String(meta.name || meta.full_name || (u.email || "Player").split("@")[0]).slice(0, 24),
     email: u.email || "",
-    avatar: u.user_metadata?.avatar_url || null,
-    emoji: null,
+    picture: meta.avatar_url || meta.picture || null,    // the Google picture, if there is one
+    avatar: null, emoji: null,                           // filled in by applyProfile()
     provider: u.app_metadata?.provider || "email"
   };
   if (isBanned(candidate)) { toast("Your account is banned from this arcade."); sb.auth.signOut(); return; }
   sessionUser = candidate; user = null; remove("sgUser");
+  applyProfile();
   registerAccount(sessionUser);
-  ensureOnlineProfile();
   loadScores(); updateAccountUI(); closeModal("authModal");
   toast(`Welcome, ${sessionUser.name}!`);
+  // The two calls below talk to the server. They wait until this function has returned, because supabase-js is still
+  // in the middle of handing over the session when it calls us (its own advice: do not use the client inside this callback).
+  setTimeout(() => { ensureOnlineProfile(); cloudStart(); }, 0);
+}
+// v11: the picture a signed-in player chose (emoji or upload) is remembered per account, and wins over the Google picture.
+// { none:true } means "show my initial". Before v11 the choice was forgotten at every reload.
+function applyProfile() {
+  if (!sessionUser) return;
+  const p = read("sgProfile_" + sessionUser.id, null);
+  sessionUser.emoji = p?.emoji || null;
+  sessionUser.avatar = p ? (p.avatar || (p.emoji || p.none ? null : sessionUser.picture)) : sessionUser.picture;
 }
 if (sb) {
-  sb.auth.getSession().then(({ data }) => { if (data.session) applySession(data.session); });
+  sb.auth.getSession().then(({ data }) => { if (data.session) { cloud.token = data.session.access_token; if (sessionUser?.id !== data.session.user.id) applySession(data.session); } });
   sb.auth.onAuthStateChange((_e, session) => {
-    if (session) { if (sessionUser?.id !== session.user.id) applySession(session); }
-    else if (sessionUser) { sessionUser = null; loadScores(); updateAccountUI(); }
+    if (session) { cloud.token = session.access_token; if (sessionUser?.id !== session.user.id) applySession(session); }
+    else if (sessionUser) { sessionUser = null; cloudStop(); loadScores(); updateAccountUI(); }
   });
 }
+
+/* ---------- Cloud save (v11) ----------
+   A signed-in player's progress lives in the account, not only on one device: the whole "scores" object (SI Coins, passes,
+   personal bests, history, chess record, Neon Dash progress), the look settings and the profile-picture choice.
+   One row per account in the table "saves" (supabase-setup.sql). The database lets an account read and write its own row only.
+   - "rev" is a counter in that row. A device may only write on top of the rev it last saw, so two devices cannot silently
+     overwrite each other: the one that is behind first takes the newer save, or merges it if it has unsaved changes itself.
+   - Merging keeps the higher number, the longer list and every pass, so nothing a player earned is lost.
+   - Device clocks are never compared with each other (a phone with the wrong date would win or lose every time). */
+const cloud = { uid: null, rev: null, dirty: false, look: [], seq: 0, busy: false, tries: 0, timer: null, state: "off", why: "", token: "" };
+const cloudOn = () => !!(sb && sessionUser && cloud.uid === sessionUser.id);
+const hasProgress = (s) => !!s && ((s.played || 0) > 0 || (s.coins || 0) > 0 || (s.passes || []).length > 0);
+function cloudRemember() { if (cloud.uid) write("sgCloud_" + cloud.uid, { rev: cloud.rev, dirty: cloud.dirty, look: cloud.look }); }
+function cloudSnapshot() { return { v: 1, scores, settings, profile: read("sgProfile_" + cloud.uid, null) }; }
+function mergeSave(a, b) {               // a = this device, b = the account's copy
+  if (a === undefined || a === null) return b;
+  if (b === undefined || b === null) return a;
+  if (typeof a === "number" && typeof b === "number") return Math.max(a, b);
+  if (typeof a === "boolean" && typeof b === "boolean") return a || b;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const all = a.concat(b);
+    if (all.length && all.every((x) => x && typeof x === "object" && "date" in x)) {      // the history: newest first, no repeats
+      const seen = new Set();
+      return all.sort((x, y) => y.date - x.date).filter((x) => { const k = x.date + "|" + x.id + "|" + x.points; return seen.has(k) ? false : seen.add(k); }).slice(0, 30);
+    }
+    const seen = new Set();
+    return all.filter((x) => { const k = JSON.stringify(x); return seen.has(k) ? false : seen.add(k); });
+  }
+  if (typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+    const o = {};
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) o[k] = mergeSave(a[k], b[k]);
+    return o;
+  }
+  return a;                              // plain values of different kinds: this device's value stays
+}
+function cloudApply(data) {              // put a save from the account onto this device
+  if (!data || typeof data !== "object") return;
+  if (data.scores && typeof data.scores === "object") { write(scoresKey(), data.scores); loadScores(); }
+  if (data.settings && typeof data.settings === "object") { Object.assign(settings, data.settings); settingsSeen = JSON.parse(JSON.stringify(settings)); write("sgSettings", settings); applySettings(); }
+  if (data.profile && typeof data.profile === "object") write("sgProfile_" + cloud.uid, data.profile);
+  applyProfile();
+  updateAccountUI();
+}
+function cloudPaint() {
+  const u = activeUser();
+  const text = !u ? (sb ? "Sign in to keep your progress in your account, on every device." : "Progress is saved on this device.")
+    : !sessionUser ? "Demo profile: progress is saved on this device only."
+    : cloud.state === "loading" ? "☁️ Looking for your account's save…"
+    : cloud.state === "saving" ? "☁️ Saving to your account…"
+    : cloud.state === "error" ? `⚠️ Not saved to your account yet: ${cloud.why}. Your progress is safe on this device and will be sent when it works.`
+    : "☁️ Progress is saved to your account. Sign in on any device to carry on.";
+  $$(".cloud-line").forEach((el) => { el.textContent = text; el.classList.toggle("cloud-bad", cloud.state === "error" && !!sessionUser); });
+}
+function cloudStop() { clearTimeout(cloud.timer); Object.assign(cloud, { uid: null, rev: null, dirty: false, look: [], busy: false, tries: 0, state: "off", why: "" }); cloudPaint(); }
+function cloudFail(error) {
+  const m = String(error?.message || error || "") + " " + (error?.code || "");
+  cloud.state = "error";
+  cloud.why = /PGRST205|42P01|schema cache|does not exist/i.test(m) ? "cloud saves are not set up on this site yet (the “saves” table is missing)"
+    : /42501|row-level security|permission denied/i.test(m) ? "the server refused it (the site owner should run supabase-setup.sql again)"
+    : onlineErr(error) || "the server did not accept it";
+  cloudPaint();
+  clearTimeout(cloud.timer); cloud.timer = setTimeout(() => cloudPull(false), 30000);      // try again in half a minute
+}
+function cloudMark(look) {               // something worth saving changed (look: the names of the settings that were changed, if any)
+  if (!cloudOn()) return;
+  if (look && look.length) cloud.look = [...new Set([...(Array.isArray(cloud.look) ? cloud.look : []), ...look])];
+  cloud.seq++; cloud.dirty = true; cloudRemember();
+  clearTimeout(cloud.timer); cloud.timer = setTimeout(cloudPush, 1200);
+  if (cloud.state === "saved") { cloud.state = "saving"; cloudPaint(); }
+}
+function cloudStart() {                  // a session started on this device
+  if (!sb || !sessionUser) return;
+  clearTimeout(cloud.timer);
+  Object.assign(cloud, { uid: sessionUser.id, seq: 0, busy: false, tries: 0, state: "loading", why: "", look: [] }, read("sgCloud_" + sessionUser.id, { rev: null, dirty: false }));
+  cloudPaint();
+  cloudPull(true);
+}
+async function cloudPull(first) {
+  if (!cloudOn() || cloud.busy) return;
+  const uid = cloud.uid;
+  cloud.busy = true;
+  let row = null, error = null;
+  try { ({ data: row, error } = await sb.from("saves").select("data,rev").eq("user_id", uid).maybeSingle()); } catch (e) { error = e; }
+  cloud.busy = false;
+  if (!cloudOn() || cloud.uid !== uid) return;             // signed out, or another account, while waiting
+  if (error) return cloudFail(error);
+  if (!row) {                                              // this account has no save yet: the first one comes from this device
+    if (first && !hasProgress(scores)) adoptGuest();
+    cloud.rev = null; cloud.dirty = true;
+  } else if (row.rev !== cloud.rev) {                      // the account holds a save this device has not seen
+    const keepMine = cloud.dirty || (cloud.rev === null && hasProgress(scores));   // unsaved changes here, or progress from before cloud saves existed
+    let data = row.data;
+    if (keepMine) {
+      const mine = cloudSnapshot(), theirs = (row.data && row.data.settings) || {};
+      data = mergeSave(mine, row.data);
+      // Settings are not "the higher of the two" (a switch could never be turned off again): the account's are taken,
+      // except the ones that were changed on this device since its last save.
+      data.settings = Object.assign({}, mine.settings, theirs);
+      for (const k of Array.isArray(cloud.look) ? cloud.look : []) if (k in mine.settings) data.settings[k] = mine.settings[k];
+    }
+    cloudApply(data);
+    cloud.rev = row.rev; cloud.dirty = keepMine;
+    if (!first && !keepMine) toast("☁️ Loaded the newer save from your account.");
+  }
+  cloudRemember();
+  cloud.state = cloud.dirty ? "saving" : "saved"; cloud.why = ""; cloudPaint();      // "saved" is only said when nothing is waiting to be sent
+  if (cloud.dirty) cloudPush();
+}
+function adoptGuest() {                  // a new account on a device where someone played as a guest: that progress moves into the account
+  const g = read("sgScores_guest", null);
+  if (!hasProgress(g)) return;
+  write(scoresKey(), g); remove("sgScores_guest"); loadScores(); renderAll();
+  toast(`Your guest progress (${(scores.coins || 0).toLocaleString()} SI Coins) now belongs to your account.`, 6000);
+}
+async function cloudPush() {
+  clearTimeout(cloud.timer);
+  if (!cloudOn() || cloud.busy || !cloud.dirty) return;
+  if (++cloud.tries > 4) { cloud.tries = 0; return cloudFail("the server did not accept it"); }
+  const uid = cloud.uid, seq = cloud.seq, data = cloudSnapshot();
+  cloud.busy = true; cloud.state = "saving"; cloudPaint();
+  let rows = null, error = null;
+  try {
+    ({ data: rows, error } = cloud.rev === null
+      ? await sb.from("saves").insert({ user_id: uid, data, rev: 1 }).select("rev")
+      : await sb.from("saves").update({ data, rev: cloud.rev + 1, updated_at: new Date().toISOString() }).eq("user_id", uid).eq("rev", cloud.rev).select("rev"));
+  } catch (e) { error = e; }
+  cloud.busy = false;
+  if (!cloudOn() || cloud.uid !== uid) return;
+  if (error && error.code !== "23505") return cloudFail(error);
+  if (error || !rows || !rows.length) return cloudPull(false);     // another device wrote first: take its save in, then send again
+  cloud.rev = rows[0].rev; cloud.dirty = cloud.seq !== seq; if (!cloud.dirty) cloud.look = []; cloud.tries = 0; cloudRemember();
+  cloud.state = cloud.dirty ? "saving" : "saved"; cloud.why = ""; cloudPaint();      // something changed while this save was on its way: it is not all saved yet
+  if (cloud.dirty) cloud.timer = setTimeout(cloudPush, 1200);
+}
+// The tab is put away or closed: send what is still unsaved at once ("keepalive" lets the request finish after the page is gone).
+// The tab comes back: another device may have played in the meantime, so look at the account again.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden") { if (cloudOn() && cloud.state !== "loading") cloudPull(false); return; }
+  if (!cloudOn() || !cloud.dirty || cloud.busy || cloud.rev === null || !cloud.token) return;
+  clearTimeout(cloud.timer);
+  const uid = cloud.uid, seq = cloud.seq, rev = cloud.rev;
+  fetch(`${SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/saves?user_id=eq.${uid}&rev=eq.${rev}&select=rev`, { method: "PATCH", keepalive: true,
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + cloud.token, "Content-Type": "application/json", Prefer: "return=representation" },
+    body: JSON.stringify({ data: cloudSnapshot(), rev: rev + 1, updated_at: new Date().toISOString() }) })
+    .then((r) => r.ok ? r.json() : [])
+    .then((rows) => { if (rows.length && cloud.uid === uid && cloud.rev === rev) { cloud.rev = rows[0].rev; cloud.dirty = cloud.seq !== seq; cloudRemember(); cloud.state = cloud.dirty ? "saving" : "saved"; cloudPaint(); } })
+    .catch(() => {});
+});
 
 /* ---------- Live presence (admin "who's online") ---------- */
 let guestId;
@@ -337,12 +526,30 @@ function setAuthMode(mode) {
   pw.type = show ? "text" : "password";
   $("#passwordEye").textContent = show ? "🙈" : "👁"; pw.focus();
 });
+// v11: where Google sends the visitor back to: this page, without any #part. Before, no address was given, so the sign-in
+// server used its own "Site URL" setting — and a project that still has the factory value sends everybody to a dead address
+// right after they pick their Google account.
+const SITE_HOME = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : "";
 async function googleSignIn() {
   if (!sb && libMissing) return toast(offlineWhy("Google sign-in"), 5000);
   if (!sb) return toast("Google sign-in needs your Supabase keys — paste SUPABASE_URL + SUPABASE_ANON_KEY at the top of app.js, then run via Live Server (http://), not file://.");
-  const { error } = await sb.auth.signInWithOAuth({ provider: "google" });
-  if (error) toast("Google sign-in failed: " + error.message);
+  if (!SITE_HOME) return toast("Google sign-in works on the published site (an https:// address). A page opened from a file on your device cannot be sent back to by Google.", 7000);
+  const set = await authSettings();
+  if (set?.failed === "net") return toast("Google sign-in: " + onlineErr("failed to fetch") + ".", 6000);
+  if (set?.external && set.external.google === false)      // without this check the visitor lands on a page of raw error text
+    return toast("Google sign-in is not switched on for this site yet. Site owner: Supabase → Authentication → Sign In / Providers → Google.", 9000);
+  try { sessionStorage.setItem("sgGoogleTrip", String(Date.now())); } catch {}
+  const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: SITE_HOME, queryParams: { prompt: "select_account" } } });
+  if (error) toast("Google sign-in failed: " + onlineErr(error));
 }
+// A visitor left for Google a few minutes ago and is back here without being signed in and without an error. The usual cause:
+// the project's "Site URL" is still the factory value, so Google's answer went to an address that does not exist.
+if (sb && SITE_HOME) setTimeout(() => {
+  let t = 0;
+  try { t = Number(sessionStorage.getItem("sgGoogleTrip")) || 0; sessionStorage.removeItem("sgGoogleTrip"); } catch {}
+  if (t && Date.now() - t < 10 * 60 * 1000 && !sessionUser)
+    toast(`Google sign-in did not come back here. If Google sent you to a page that would not load: site owner, set Supabase → Authentication → URL Configuration → Site URL to ${SITE_HOME}`, 12000);
+}, 3500);
  $("#googleBtn").addEventListener("click", googleSignIn);
  $("#googleBtn2").addEventListener("click", googleSignIn);
 
@@ -377,8 +584,11 @@ async function signOut() {
   if (!activeUser()) { toast("You are not signed in."); return; }
   if (mp.code) mpTeardown(true);
   presenceLeave();
-  if (sb && sessionUser) await sb.auth.signOut();
-  sessionUser = null; user = null; remove("sgUser");
+  if (sb && sessionUser) {
+    if (cloudOn() && cloud.dirty) await Promise.race([cloudPush(), new Promise((r) => setTimeout(r, 2500))]);   // v11: send what is unsaved first
+    await sb.auth.signOut();
+  }
+  sessionUser = null; cloudStop(); user = null; remove("sgUser");
   loadScores(); updateAccountUI(); renderAll();
   toast("Signed out. Guest progress is kept.");
 }
@@ -626,7 +836,8 @@ if (adminUnlocked) $("#adminNavBtn").classList.remove("hidden");
 /* ============================================================
    MULTIPLAYER — Supabase Realtime rooms
    ============================================================ */
-let mp = { code:null, ch:null, host:false, name:"", key:"", players:[], roster:[], game:null, chosen:null, oppName:"" };
+const mpBlank = () => ({ code:null, ch:null, host:false, name:"", key:"", players:[], roster:[], game:null, chosen:null, oppName:"", match:"", last:null, beat:null, joined:false, hadOpp:false });
+let mp = mpBlank();
 let mpRound = 0, mpMine = 0, mpOpp = 0, mpMsg = null, mpPicks = {}, mpGoAt = 0;
 
 function mpTeardown(notify) {
@@ -634,12 +845,30 @@ function mpTeardown(notify) {
   // v9: Supabase query builders are lazy — without .then() this DELETE was never sent and dead servers stayed listed.
   if (mp.code && mp.host && sb) sb.from("rooms").delete().eq("code", mp.code).then(() => {});
   if (mp.ch) { try { mp.ch.untrack(); sb?.removeChannel(mp.ch); } catch {} }
-  mp = { code:null, ch:null, host:false, name:"", key:"", players:[], roster:[], game:null, chosen:null, oppName:"" };
+  clearInterval(mp.beat);
+  mp = mpBlank();
   mpRound = 0; mpMine = 0; mpOpp = 0; mpPicks = {};
   if (currentPage === "multi") renderMultiPage();
 }
+const mpLive = () => !!mp.ch && mp.ch.state === "joined" && (!sb?.realtime?.isConnected || sb.realtime.isConnected());
 function sendRaw(type, data = {}) {
-  try { mp.ch?.send({ type:"broadcast", event:"msg", payload:{ type, ...data } }); } catch {}
+  // v11: the last move of the running match is remembered, so it can be sent again after a lost connection (see mpResend).
+  // While the connection is down nothing is sent at all: the move goes out when both players are back.
+  if (!["leave", "start", "end", "go"].includes(type)) mp.last = { type, data };
+  if (!mpLive()) return;
+  try { mp.ch.send({ type:"broadcast", event:"msg", payload:{ type, ...data } }); } catch {}
+}
+/* v11: a phone that loses its connection for a moment misses whatever was sent meanwhile — live messages are not kept
+   by the server. So whenever the other player (re)appears in the room, each side sends its last move again, and the host
+   repeats which match is on. Every game ignores a move it already has, so a repeat does no harm. */
+let mpResendAt = 0;
+function mpResend() {
+  if (!mpLive() || performance.now() - mpResendAt < 300) return;
+  mpResendAt = performance.now();
+  try {
+    if (mp.host) mp.ch.send({ type:"broadcast", event:"msg", payload: mp.game ? { type:"start", game: mp.game, match: mp.match } : { type:"end" } });
+    if (mp.game && mp.last) mp.ch.send({ type:"broadcast", event:"msg", payload:{ type: mp.last.type, ...mp.last.data } });
+  } catch {}
 }
 function mpUpdateRow(fields) {
   if (sb && mp.code) sb.from("rooms").update(fields).eq("code", mp.code).then(() => refreshServerList());
@@ -650,7 +879,7 @@ function createRoom() {
   const name = activeUser()?.name || "Guest";
   sb.from("rooms").delete().lt("created_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).then(() => {});
   sb.from("rooms").insert({ code, host:name, players:1, status:"lobby" }).then(({ error }) => {
-    if (error) return toast("Could not create server: " + onlineErr(error));
+    if (error) return toast(/PGRST205|42P01|schema cache/.test((error.code || "") + (error.message || "")) ? "Servers are not set up on this site yet. Site owner: run supabase-setup.sql." : "Could not create server: " + onlineErr(error), 6000);
     joinRoom(code, true);
   });
 }
@@ -659,15 +888,19 @@ async function joinRoom(code, isHost = false) {
   if (!sb) return toast(libMissing ? offlineWhy("Multiplayer") : "Multiplayer needs your Supabase keys in app.js + the rooms SQL.", 5000);
   if (!code) return toast("Enter a server code first.");
   if (!isHost) { // v9: look the code up first — a typo or a full server no longer drops you into an empty room
-    const { data, error } = await sb.from("rooms").select("code,players,status").eq("code", code).maybeSingle();
-    if (error) return toast("Could not check that server: " + onlineErr(error));
-    if (!data) return toast(`No server with the code ${code} — check it and try again.`);
+    const { rows, error } = await openRooms();
+    if (error) return toast("Could not check that server: " + onlineErr(error), 6000);
+    const data = rows.find((r) => r.code === code);
+    if (!data) return toast(`No open server with the code ${code} — check it and try again.`);
     if ((data.players || 0) >= 2 || data.status === "playing") return toast(`Server ${code} is full.`);
   }
   if (mp.code) mpTeardown(false);
   const name = activeUser()?.name || "Guest";
   const key = name + "-" + rand(1000, 9999);
-  mp = { code, ch:null, host:isHost, name, key, players:[], roster:[], game:null, chosen:null, oppName:"" };
+  mp = Object.assign(mpBlank(), { code, host:isHost, name, key });
+  // v11: the host touches its row every 15 seconds. The database stamps the time (its own clock), and a server whose host
+  // closed the tab drops off everybody's list within 45 seconds instead of staying there for two hours.
+  if (isHost) mp.beat = setInterval(() => { if (mp.code === code && mp.host) mpUpdateRow({ players: mp.players.length || 1 }); }, 15000);
   const ch = sb.channel("sg-room-" + code, { config:{ broadcast:{ self:false }, presence:{ key } } });
   mp.ch = ch;
   ch.on("presence", { event:"sync" }, () => {
@@ -681,14 +914,22 @@ async function joinRoom(code, isHost = false) {
       if (opp) mp.oppName = opp.name;
       mpUpdateRow({ players: mp.players.length });
       renderRoomUI();
+      if (opp && !mp.hadOpp) mpResend();                   // v11: the other player is (back) in the room
+      mp.hadOpp = !!opp;
       // v9: the other player's tab closed in the middle of a match — say so instead of waiting silently forever
       if (mp.game && !opp && mp.roster.length && $("#mpStatus")) $("#mpStatus").textContent = `${mp.oppName || "Your opponent"} disconnected — press “Leave server” to go back to the lobby.`;
     })
     .on("broadcast", { event:"msg" }, ({ payload }) => { if (mp.ch === ch) handleMpMsg(payload); })
     .subscribe((status) => {
-      if (mp.ch !== ch || status !== "SUBSCRIBED") return;
+      if (mp.ch !== ch) return;
+      if (status !== "SUBSCRIBED") {                       // v11: say when the live connection is gone (the library reconnects by itself)
+        if (mp.joined && (status === "CHANNEL_ERROR" || status === "TIMED_OUT") && $("#mpPlayers")) $("#mpPlayers").innerHTML = '<span class="empty-state">Connection lost — reconnecting…</span>';
+        return;
+      }
       ch.track({ name, host:isHost });
-      toast(isHost ? `Server ${code} created — share the code!` : `Joined server ${code}!`);
+      toast(mp.joined ? `Reconnected to server ${code}.` : isHost ? `Server ${code} created — share the code!` : `Joined server ${code}!`);
+      if (mp.joined) mp.hadOpp = false;                   // after a reconnect the next roster update sends the last move again
+      mp.joined = true;
       renderRoomUI();
     });
   renderMultiPage();
@@ -696,12 +937,13 @@ async function joinRoom(code, isHost = false) {
 function startMpGame(game) {
   if (!mp.host) return;
   mp.game = game; mpRound = 1; mpMine = 0; mpOpp = 0; mpPicks = {};
+  mp.match = String(Date.now()); mp.last = null;
   mpUpdateRow({ status:"playing" });
-  sendRaw("start", { game });
+  sendRaw("start", { game, match: mp.match });
   renderMpGame();
 }
 function endMpGame() {
-  mp.game = null; mpPicks = {};
+  mp.game = null; mpPicks = {}; mp.match = ""; mp.last = null;
   mpUpdateRow({ status:"lobby" });
   $("#mpHostControls")?.classList.remove("hidden");
   $("#mpWaiting")?.classList.remove("hidden");
@@ -711,9 +953,10 @@ function endMpGame() {
 function handleMpMsg(m) {
   switch (m.type) {
     case "start":
-      mp.game = m.game; mpRound = 1; mpMine = 0; mpOpp = 0; mpPicks = {};
+      if (m.match && m.match === mp.match && mp.game === m.game) break;   // v11: the host repeating which match is on — we are already in it
+      mp.game = m.game; mp.match = m.match || ""; mp.last = null; mpRound = 1; mpMine = 0; mpOpp = 0; mpPicks = {};
       renderMpGame(); break;
-    case "end": endMpGame(); break;
+    case "end": if (mp.game) endMpGame(); break;
     case "leave": toast(`${m.name || "Your opponent"} left the server.`); mpTeardown(false); break;
     case "ttt": mpTTTRemote(m.i); break;
     case "rps": mpPicks[m.host ? "host" : "guest"] = m.pick; mpRPSResolve(); break;
@@ -721,6 +964,8 @@ function handleMpMsg(m) {
     case "ms": mpPicks[m.host ? "host" : "guest"] = m.ms; mpReactionResolve(); break;
     case "atk": mpPicks.atk = m; mpBLResolve(); break;
     case "dive": mpPicks.dive = m; mpBLResolve(); break;
+    case "chm": mpChessRemote(m); break;
+    case "chr": if (mpCh && !mpCh.over && mp.game === "chess") mpChessEnd(mpCh.my, "resignation"); break;
   }
 }
 function renderRoomUI() {
@@ -755,16 +1000,32 @@ function renderMultiPage() {
   if (mp.code) { lobby.classList.add("hidden"); room.classList.remove("hidden"); renderRoomUI(); }
   else { lobby.classList.remove("hidden"); room.classList.add("hidden"); refreshServerList(); }
 }
+/* v11: the open servers, judged by the database's own clock (function open_rooms in supabase-setup.sql): a server is open
+   while its host has touched it in the last 45 seconds. A project that still has the older setup has no such function; then the
+   old rule is used (every row from the last two hours), so the site keeps working until the setup file is run again. */
+let mpOldSetup = false;
+async function openRooms() {
+  if (!mpOldSetup) {
+    const { data, error } = await sb.rpc("open_rooms");
+    if (!error) return { rows: data || [] };
+    if (error.code !== "PGRST202" && !/open_rooms/.test(error.message || "")) return { rows: [], error };
+    mpOldSetup = true;
+  }
+  const { data, error } = await sb.from("rooms").select("*").order("created_at", { ascending:false }).limit(20);
+  return { rows: (data || []).filter(r => Date.now() - new Date(r.created_at).getTime() < 2 * 3600 * 1000), error };
+}
 async function refreshServerList() {
   const box = $("#serverList");
   if (!box || !sb || mp.code) return;
-  const { data, error } = await sb.from("rooms").select("*").order("created_at", { ascending:false }).limit(20);
+  const { rows: fresh, error } = await openRooms();
+  if (mp.code) return;
   if (error) { // v9: tell a connection problem apart from a missing table
     const down = onlineErr(error) !== String(error.message || "");
-    box.innerHTML = `<div class="server-empty">${down ? "Can't reach the online server — check your internet connection, then press Refresh." : "Could not load servers — check the rooms SQL."}</div>`;
+    box.innerHTML = `<div class="server-empty">${!down ? "The server list is not set up on this site yet. Site owner: run supabase-setup.sql (Settings → Online features explains it)."
+      : netLooksFine() ? "Can't reach the online server. Your internet looks fine, so the site's server is asleep or gone. Site owner: Settings → Check online features says what to do."
+      : "Can't reach the online server — check your internet connection, then press Refresh."}</div>`;
     return;
   }
-  const fresh = (data || []).filter(r => Date.now() - new Date(r.created_at).getTime() < 2 * 3600 * 1000);
   box.innerHTML = fresh.length ? fresh.map(r =>
     `<div class="server-row">
       <div><span class="server-code">${escapeHTML(r.code)}</span> <span class="server-meta">host ${escapeHTML(r.host || "?")} · ${r.players || 1}/2 · ${escapeHTML(r.status || "lobby")}</span></div>
@@ -799,6 +1060,7 @@ function renderMpGame() {
   if (mp.game === "rps") return mpRPSInit(stage);
   if (mp.game === "reaction") return mpReactionInit(stage);
   if (mp.game === "bluelock") return mpBLInit(stage);
+  if (mp.game === "chess") return mpChessInit(stage);
 }
 function mpFrame(title, inner) {
   return `<div class="panel"><div class="setting-name" style="text-align:center;font-size:15px;margin-bottom:4px">${title}</div>
@@ -1067,6 +1329,63 @@ function mpBLResolve() {
   }, 1500);
 }
 
+/* ----- MP game: Chess (v11) — the full-rules board of the Chess Arena, played by the two people in the room ----- */
+let mpCh = null;
+function mpChessInit(stage) {
+  if (mpCh && mpCh.widget) mpCh.widget.destroy();
+  const my = mp.host ? "w" : "b";
+  mpCh = { st: chessStartState(), my, last: null, over: "", msg: "", keys: {}, n: 0, widget: null };
+  mpCh.keys[chPosKey(mpCh.st)] = 1;
+  stage.innerHTML = mpFrame(`♞ Chess Duel — you play <b>${my === "w" ? "White" : "Black"}</b>`, `
+    <div class="chess-board-wrap mp-chess" id="mpChessWrap"></div>
+    <div class="game-controls"><button class="btn" id="mpChResign" type="button">Resign 🏳</button><button class="btn btn-primary hidden" id="mpEndBtn" type="button">Back to lobby ↩</button></div>`);
+  mpCh.widget = chessBoardWidget($("#mpChessWrap"), {
+    id: "mpChBoard",
+    st: () => mpCh.st, orient: () => my, canMove: () => !mpCh.over && mpCh.st.turn === my,
+    marks: () => ({ last: mpCh.last }),
+    onMove: (m) => { sendRaw("chm", { n: mpCh.n + 1, mv: chMoveStr(m) }); mpChessApply(m); }
+  });
+  mpCh.widget.render(); mpChessStatus();
+  $("#mpChResign").addEventListener("click", () => { if (mpCh.over) return; sendRaw("chr"); mpChessEnd(chOpp(my), "resignation"); });
+  $("#mpEndBtn").addEventListener("click", () => { if (mp.host) { sendRaw("end"); endMpGame(); } });
+}
+function mpChessApply(m) {
+  Sound.play(m.captured ? 300 : 520, .06);
+  mpCh.st = chMake(mpCh.st, m); mpCh.last = { from: m.from, to: m.to }; mpCh.n++;
+  const key = chPosKey(mpCh.st);
+  mpCh.keys[key] = (mpCh.keys[key] || 0) + 1;
+  const check = chInCheck(mpCh.st, mpCh.st.turn);
+  if (!chLegal(mpCh.st).length) return mpChessEnd(check ? chOpp(mpCh.st.turn) : null, check ? "checkmate" : "stalemate");
+  if (chInsufficient(mpCh.st)) return mpChessEnd(null, "not enough pieces left to give mate");
+  if (mpCh.keys[key] >= 3) return mpChessEnd(null, "the same position three times");
+  if (mpCh.st.half >= 100) return mpChessEnd(null, "fifty moves without a capture or a pawn move");
+  mpCh.widget.render(m.to); mpChessStatus();
+}
+function mpChessRemote(msg) {
+  if (!mpCh || mpCh.over || mp.game !== "chess") return;
+  if (msg.n !== mpCh.n + 1 || mpCh.st.turn === mpCh.my) return;   // a repeat of a move that is already on the board
+  const m = chFindMove(mpCh.st, String(msg.mv || ""));
+  if (!m) return;                                                  // not a legal move in this position: ignored
+  mpCh.widget.clear(); mpChessApply(m);
+}
+function mpChessEnd(winner, why) {       // winner: "w", "b" or null for a draw
+  if (!mpCh || mpCh.over) return;
+  const me = winner === mpCh.my, draw = winner === null, opp = mp.oppName || "your opponent";
+  mpCh.over = why;
+  mpCh.msg = draw ? `🤝 Draw — ${why}.` : me ? `🏆 You win by ${why}!` : `💀 ${escapeHTML(opp)} wins by ${why}.`;
+  me ? Sound.win() : draw ? Sound.play(440, .15) : Sound.lose();
+  recordScore("chess", draw ? 60 : me ? 200 : 0, draw ? `Online draw vs ${opp}` : me ? `Online win vs ${opp}` : `Online loss vs ${opp}`);
+  mpCh.widget.clear(); mpCh.widget.render(); mpChessStatus();
+  $("#mpChResign")?.classList.add("hidden");
+  if (mp.host) $("#mpEndBtn")?.classList.remove("hidden");
+}
+function mpChessStatus() {
+  const el = $("#mpStatus");
+  if (!el || !mpCh) return;
+  el.innerHTML = mpCh.over ? mpCh.msg
+    : (mpCh.st.turn === mpCh.my ? "Your move" : `Waiting for ${escapeHTML(mp.oppName || "your opponent")}…`) + (chInCheck(mpCh.st, mpCh.st.turn) ? " — check!" : "");
+}
+
 /* ---------- Navigation ---------- */
 /* v9: the address bar follows the page (index.html#chess), so a refresh, Back/Forward and shared links land on
    the right section. Hashes that are not ours (for example a Supabase sign-in redirect) are never touched. */
@@ -1229,37 +1548,28 @@ function renderProfile() {
   $("#sidebarPlayerName").textContent = u ? u.name : "Guest Player";
   $("#sidebarPlayerStatus").textContent = u ? `${(scores.coins || 0).toLocaleString()} SI Coins · ${u.name}'s card` : "Earn SI Coins, buy passes, climb the board.";
 }
-let lbCache = { at: 0, data: null };
-async function renderLeaderboard() {
-  const reg = read("sgAccounts", {});
+let lbCache = { at: 0, data: null, busy: false, fail: false };
+function paintLeaderboard() {
+  const reg = read("sgAccounts", {}), data = lbCache.data;
   let rows = [
     { name:"NovaPlayer", score:1260, status:"TOP PLAYER" },
     { name:"PixelFox",   score:1010, status:"ON A STREAK" },
     { name:"NeonWolf",   score:875,  status:"RISING STAR" },
     { name:"ByteKnight", score:740,  status:"PLAYER" }
   ];
-  let online = false;
-  if (sb && sessionUser) {
-    try {
-      let data = lbCache.data;
-      if (!data || Date.now() - lbCache.at > 20000) {
-        const res = await sb.from("scores").select("user_id,name,total_best,coins").order("total_best", { ascending: false }).limit(12);
-        data = res.error ? null : res.data;
-        lbCache = { at: Date.now(), data };
-      }
-      if (data && data.length) {
-        online = true;
-        rows = data.map(d => ({ uid: d.user_id, name: d.name || "Player", score: d.total_best || 0, status: `${(d.coins || 0).toLocaleString()} SI` }));
-      }
-    } catch {}
-  }
+  const online = !!(data && data.length);
+  if (online) rows = data.map(d => ({ uid: d.user_id, name: d.name || "Player", score: d.total_best || 0, status: `${(d.coins || 0).toLocaleString()} SI` }));
   const me = activeUser();
   const mine = online && sessionUser ? rows.find(r => r.uid === sessionUser.id) : null;
   if (mine) Object.assign(mine, { me: true, name: me.name, score: Math.max(mine.score, overallBest()), vip: reg[me.id]?.vip }); // v9: no duplicate "YOU" row
   else if (me && overallBest() > 0) rows.push({ name: me.name, score: overallBest(), me: true, vip: reg[me.id]?.vip, status: "YOU" });
   rows.sort((a, b) => b.score - a.score);
-  $("#lbSub").textContent = online ? "LIVE global leaderboard — synced via Supabase." : "Example players — sign in with Supabase keys added to go live.";
-  $("#lbNote").textContent = online ? "Scores upload automatically when you finish a game." : "Named entries are examples until online sync is configured.";
+  $("#lbSub").textContent = online ? (lbCache.fail ? "Global leaderboard — the online server did not answer just now, so these are the standings from a moment ago." : "LIVE global leaderboard — every signed-in player's best score.")
+    : !sb ? "Example players — the live board needs the online server."
+    : lbCache.fail ? "Example players — the online server did not answer, so the live board cannot be shown right now."
+    : lbCache.at ? "Example players — the live board shows up once the first signed-in player finishes a game."
+    : "Example players — asking the online server for the live board…";
+  $("#lbNote").textContent = online ? (sessionUser ? "Your scores upload automatically when you finish a game." : "Sign in to put your own score on the board.") : "Named entries are examples.";
   $("#leaderRows").innerHTML = rows.map((p, i) =>
     `<tr class="${p.me ? "me-row" : ""}">
       <td class="rank-tag">#${i + 1}</td>
@@ -1267,6 +1577,20 @@ async function renderLeaderboard() {
       <td><strong>${p.score.toLocaleString()}</strong></td>
       <td>${p.me ? '<span class="status-pill">YOU</span>' : escapeHTML(p.status || "")}</td>
     </tr>`).join("");
+}
+async function renderLeaderboard() {
+  paintLeaderboard();                      // v11: the table is drawn at once from what is known; live rows follow when they arrive
+  // v11: guests see the live board too (the database lets anyone read it). The server is asked only while the board is on
+  // screen, one request at a time, at most every 20 s (5 s after a failure) - not on every redraw of the site.
+  if (!sb || currentPage !== "leaderboard" || lbCache.busy || Date.now() - lbCache.at < (lbCache.fail ? 5000 : 20000)) return;
+  lbCache.busy = true;
+  let data = null, fail = false;
+  try {
+    const res = await sb.from("scores").select("user_id,name,total_best,coins").order("total_best", { ascending: false }).limit(12);
+    if (res.error) fail = true; else data = res.data;
+  } catch { fail = true; }
+  lbCache = { at: Date.now(), data: fail ? lbCache.data : data, busy: false, fail };       // a refresh that fails does not wipe the real standings off the page
+  paintLeaderboard();
 }
 
 /* ---------- Shop ---------- */
@@ -1334,7 +1658,11 @@ function applySettings() {
   $("#soundToggle").checked = settings.sound;
   $$(".accent-choice").forEach(b => b.classList.toggle("active", b.dataset.color === settings.accent));
 }
-function saveSettings() { write("sgSettings", settings); applySettings(); }
+function saveSettings() {
+  const changed = Object.keys(settings).filter((k) => JSON.stringify(settings[k]) !== JSON.stringify(settingsSeen[k]));
+  settingsSeen = JSON.parse(JSON.stringify(settings));
+  write("sgSettings", settings); applySettings(); cloudMark(changed);
+}
  $$(".seg-btn[data-mode]").forEach(b => b.addEventListener("click", () => { settings.mode = b.dataset.mode; saveSettings(); }));
  $("#themeBtn").addEventListener("click", () => { settings.mode = document.body.classList.contains("light") ? "dark" : "light"; saveSettings(); });
  $("#compactToggle").addEventListener("change", (e) => { settings.compact = e.target.checked; saveSettings(); });
@@ -1839,19 +2167,483 @@ function chessRecordResult(kind, difficulty) { // kind: "win" | "draw" | "loss" 
   return c.rating - before;
 }
 
+/* ---------- Chess in 3D (v11) ----------
+   A second way to look at the same board. The flat board stays in the page (the keyboard, screen readers and the test
+   scripts use it); the 3D picture is drawn from the same position on a WebGL canvas that takes its place on screen.
+   Nothing is loaded from outside: the pieces are turned from the short outline lists below.
+   The lighting is worked out for every pixel of every frame:
+     - a warm lamp that follows the pointer or finger, and circles slowly on its own when nobody points;
+     - a glow in the accent colour over the piece that is picked up, and a red one over a king in check;
+     - a shine on the pieces and the board, and under every piece a shadow that moves with the lamp. */
+const CH3D_PROFILE = {      // outline of each piece from the foot to the top: [radius, height] pairs, spun round the axis
+  p: [[0,0],[.30,0],[.32,.04],[.30,.09],[.21,.13],[.15,.22],[.115,.36],[.10,.45],[.175,.48],[.175,.51],[.10,.54],[.145,.59],[.175,.66],[.15,.74],[.085,.80],[0,.82]],
+  r: [[0,0],[.34,0],[.36,.04],[.34,.09],[.25,.13],[.215,.24],[.20,.52],[.22,.60],[.285,.64],[.285,.82],[.215,.82],[.215,.73],[0,.73]],
+  n: [[0,0],[.34,0],[.36,.04],[.34,.09],[.26,.13],[.22,.20],[.24,.25],[0,.27]],
+  b: [[0,0],[.33,0],[.35,.04],[.33,.09],[.23,.13],[.165,.25],[.12,.52],[.10,.62],[.19,.65],[.19,.68],[.11,.71],[.15,.78],[.175,.86],[.145,.95],[.075,1.03],[.045,1.05],[.07,1.08],[.045,1.115],[0,1.13]],
+  q: [[0,0],[.36,0],[.38,.04],[.36,.09],[.26,.13],[.185,.27],[.13,.62],[.11,.76],[.21,.79],[.21,.82],[.13,.85],[.16,.94],[.245,1.07],[.20,1.09],[.12,1.05],[.085,1.11],[.105,1.17],[.07,1.22],[0,1.25]],
+  k: [[0,0],[.37,0],[.39,.04],[.37,.09],[.27,.13],[.195,.28],[.14,.66],[.12,.82],[.22,.85],[.22,.88],[.14,.91],[.17,1.00],[.245,1.12],[.20,1.16],[.08,1.18],[0,1.18]]
+};
+const CH3D_HEIGHT = { p: .82, r: .82, n: 1.0, b: 1.13, q: 1.25, k: 1.42 };
+const CH3D_RADIUS = (() => {            // how wide each piece is at every height (steps of 2 cm): the widest point of its outline there
+  const out = {};
+  for (const t of Object.keys(CH3D_PROFILE)) {
+    const P = CH3D_PROFILE[t], n = Math.ceil(CH3D_HEIGHT[t] / .02) + 2, r = new Float32Array(n);
+    for (let i = 0; i < P.length - 1; i++) {
+      const [r0, y0] = P[i], [r1, y1] = P[i + 1], lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+      for (let k = Math.max(0, Math.floor(lo / .02)); k <= Math.min(n - 1, Math.ceil(hi / .02)); k++) {
+        const f = hi - lo < 1e-6 ? -1 : Math.max(0, Math.min(1, (k * .02 - y0) / (y1 - y0)));
+        r[k] = Math.max(r[k], f < 0 ? Math.max(r0, r1) : r0 + (r1 - r0) * f);
+      }
+    }
+    if (t === "n") for (let k = Math.floor(.25 / .02); k < n; k++) r[k] = Math.max(r[k], k * .02 < .88 ? .27 : .15);      // the knight's head
+    if (t === "k") for (let k = Math.floor(1.18 / .02); k < n; k++) r[k] = Math.max(r[k], .1);                           // the king's cross
+    out[t] = r;
+  }
+  return out;
+})();
+const chess3dLive = new Set();          // the 3D pictures that exist right now (each one holds a WebGL context, and browsers allow only a few)
+function chess3dMeshes() {
+  // every mesh is a flat list: x,y,z, nx,ny,nz for each corner of each triangle
+  const lathe = (pts, segs) => {
+    const out = [], n = pts.length;
+    const nor = pts.map((p, i) => {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], dr = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dr, dy) || 1;
+      return [dy / len, -dr / len];
+    });
+    for (let i = 0; i < n - 1; i++) for (let s = 0; s < segs; s++) {
+      const a0 = s / segs * 6.28318531, a1 = (s + 1) / segs * 6.28318531;
+      const v = (j, a) => [pts[j][0] * Math.cos(a), pts[j][1], pts[j][0] * Math.sin(a), nor[j][0] * Math.cos(a), nor[j][1], nor[j][0] * Math.sin(a)];
+      const A = v(i, a0), B = v(i + 1, a0), C = v(i + 1, a1), D = v(i, a1);
+      if (pts[i + 1][0] > 0) out.push(...A, ...B, ...C);             // a ring that starts or ends on the axis is a fan of single triangles
+      if (pts[i][0] > 0) out.push(...A, ...C, ...D);
+    }
+    return out;
+  };
+  const box = (x0, y0, z0, x1, y1, z1) => {
+    const out = [], q = (n, a, b, c, d) => { for (const p of [a, b, c, a, c, d]) out.push(...p, ...n); };
+    q([0, 1, 0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]); q([0, -1, 0], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+    q([1, 0, 0], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]); q([-1, 0, 0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]);
+    q([0, 0, 1], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]); q([0, 0, -1], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]);
+    return out;
+  };
+  // the knight's head: a side view (z = towards the nose, y = up) cut out of a slab; the cheeks swell towards the middle and the
+  // corners are rounded off by the way the surface is lit (each corner point carries its own "which way do I face" arrow)
+  const head = () => {
+    const P = [[-.21,.25],[.21,.25],[.235,.40],[.13,.52],[.33,.50],[.40,.585],[.37,.69],[.20,.84],[.13,.94],[.085,1.03],[.015,.93],[-.11,.84],[-.215,.66],[-.25,.44]];
+    const n = P.length, cz = .02, cy = .60, T = .14, t = .075, out = [];
+    const N2 = P.map((p, i) => {                                         // the outward direction of the outline at each of its points
+      const a = P[(i + n - 1) % n], b = P[(i + 1) % n]; let dz = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dz, dy) || 1;
+      return [dy / l, -dz / l];                                         // [towards z, towards y]
+    });
+    const inner = P.map(([z, y]) => [cz + (z - cz) * .6, cy + (y - cy) * .6]);
+    const unit = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
+    const push = (...vs) => { for (const v of vs) out.push(...v); };
+    for (const s of [1, -1]) for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const rim = (k) => [s * t, P[k][1], P[k][0], ...unit(s * .6, N2[k][1] * .8, N2[k][0] * .8)];
+      const mid = (k) => [s * T, inner[k][1], inner[k][0], ...unit(s, N2[k][1] * .22, N2[k][0] * .22)];
+      push(rim(i), rim(j), mid(j)); push(rim(i), mid(j), mid(i));          // the swelling cheek
+      push(mid(i), mid(j), [s * T, cy, cz, s, 0, 0]);                      // its flat middle
+      if (s === 1) {                                                      // the narrow band round the outside
+        const other = (k) => [-t, P[k][1], P[k][0], ...unit(-.6, N2[k][1] * .8, N2[k][0] * .8)];
+        push(rim(i), rim(j), other(j)); push(rim(i), other(j), other(i));
+      }
+    }
+    return out;
+  };
+  const flat = (pts) => { const out = []; for (const p of pts) out.push(p[0], 0, p[1], 0, 1, 0); return out; };
+  const ring = (r0, r1, segs = 32) => {
+    const pts = [];
+    for (let s = 0; s < segs; s++) {
+      const a = s / segs * 6.28318531, b = (s + 1) / segs * 6.28318531, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+      pts.push([r0 * ca, r0 * sa], [r1 * ca, r1 * sa], [r1 * cb, r1 * sb], [r0 * ca, r0 * sa], [r1 * cb, r1 * sb], [r0 * cb, r0 * sb]);
+    }
+    return flat(pts);
+  };
+  const sq = (h) => flat([[-h, -h], [-h, h], [h, h], [-h, -h], [h, h], [h, -h]]);
+  const frameSq = (() => { const o = .5, i = .43; return flat([[-o,-o],[-o,-i],[o,-i],[-o,-o],[o,-i],[o,-o], [-o,i],[-o,o],[o,o],[-o,i],[o,o],[o,i], [-o,-i],[-o,i],[-i,i],[-o,-i],[-i,i],[-i,-i], [i,-i],[i,i],[o,i],[i,-i],[o,i],[o,-i]]); })();
+  const M = {}, extra = { n: head(), k: box(-.035, 1.18, -.035, .035, 1.42, .035).concat(box(-.105, 1.275, -.035, .105, 1.345, .035)) };
+  for (const t of Object.keys(CH3D_PROFILE)) {
+    M[t] = lathe(CH3D_PROFILE[t], 22).concat(extra[t] || []);
+    M[t + "s"] = lathe(CH3D_PROFILE[t], 9).concat(extra[t] || []);      // a rougher copy: nobody counts the corners of a shadow
+  }
+  M.top = sq(4); M.cell = sq(.5); M.dot = ring(0, .15); M.ring = ring(.36, .46); M.cursor = frameSq;
+  M.frame = box(-4.32, -.34, -4.32, 4.32, -.012, 4.32);
+  for (const k of Object.keys(M)) M[k] = new Float32Array(M[k]);
+  return M;
+}
+function chess3d(wrap, after, pick, lost) {
+  for (const v of chess3dLive) if (!v.canvas.isConnected) v.destroy();      // boards that have left the page give their context back first
+  const holder = document.createElement("div"), cv = document.createElement("canvas"), lab = document.createElement("canvas");
+  holder.className = "chess-3d-box"; cv.className = "chess-3d"; lab.className = "chess-3d-labels";
+  cv.setAttribute("aria-hidden", "true"); lab.setAttribute("aria-hidden", "true");
+  let gl = null;
+  try { gl = cv.getContext("webgl", { antialias: true, alpha: true, stencil: true }); } catch {}
+  if (!gl) return null;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, "attribute vec3 aP,aN;uniform mat4 uVP,uM;varying vec3 vW,vN;void main(){vec4 w=uM*vec4(aP,1.);vW=w.xyz;vN=mat3(uM)*aN;gl_Position=uVP*w;}"));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `precision mediump float;varying vec3 vW,vN;
+uniform vec3 uEye,uA,uB,uLp[3],uLc[3];uniform float uBoard,uShine,uSpec,uRim,uFlat,uAlpha;
+void main(){
+  vec3 base=uA;
+  if(uBoard>.5){vec2 c=floor(vW.xz+4.);base=mod(c.x+c.y,2.)<.5?uA:uB;}
+  if(uFlat>.5){gl_FragColor=vec4(base,uAlpha);return;}
+  vec3 n=normalize(vN),v=normalize(uEye-vW);
+  vec3 room=normalize(vec3(-.5,.8,.35));float rd=max(dot(n,room),0.);
+  vec3 col=base*mix(vec3(.20,.19,.25),vec3(.48,.49,.56),n.y*.5+.5)+base*vec3(.40,.43,.54)*rd;
+  if(rd>0.)col+=vec3(.42,.48,.62)*uSpec*pow(max(dot(n,normalize(room+v)),0.),uShine);
+  for(int i=0;i<3;i++){
+    vec3 d=uLp[i]-vW;float q=dot(d,d);vec3 l=d*inversesqrt(q);float df=max(dot(n,l),0.);
+    float sp=df>0.?pow(max(dot(n,normalize(l+v)),0.),uShine):0.;
+    col+=(base*df+vec3(sp*uSpec))*uLc[i]/(1.+.06*q);
+  }
+  col+=base*pow(1.-max(dot(n,v),0.),3.)*uRim;
+  gl_FragColor=vec4(1.-exp(-col*1.6),uAlpha);
+}`));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {} return null; }
+  gl.useProgram(prog);
+  const U = {};
+  for (const n of ["uVP", "uM", "uEye", "uA", "uB", "uLp[0]", "uLc[0]", "uBoard", "uShine", "uSpec", "uRim", "uFlat", "uAlpha"]) U[n] = gl.getUniformLocation(prog, n);
+  const aP = gl.getAttribLocation(prog, "aP"), aN = gl.getAttribLocation(prog, "aN");
+  const meshes = chess3dMeshes(), buf = {};
+  for (const k of Object.keys(meshes)) { buf[k] = { b: gl.createBuffer(), n: meshes[k].length / 6 }; gl.bindBuffer(gl.ARRAY_BUFFER, buf[k].b); gl.bufferData(gl.ARRAY_BUFFER, meshes[k], gl.STATIC_DRAW); }
+  gl.enableVertexAttribArray(aP); gl.enableVertexAttribArray(aN);
+  holder.append(cv, lab); after.after(holder);
+  const pen = lab.getContext("2d");
+
+  // ---- small matrix kit (column-major, as WebGL wants it) ----
+  const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+  const trs = (x, y, z, ry = 0, s = 1) => { const c = Math.cos(ry) * s, n = Math.sin(ry) * s; return new Float32Array([c, 0, -n, 0, 0, s, 0, 0, n, 0, c, 0, x, y, z, 1]); };
+  const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+  const sqX = (s) => (s % 8) - 3.5, sqZ = (s) => Math.floor(s / 8) - 3.5;
+  const proj = (x, y, z) => { const w = VP[3] * x + VP[7] * y + VP[11] * z + VP[15]; return [(VP[0] * x + VP[4] * y + VP[8] * z + VP[12]) / w, (VP[1] * x + VP[5] * y + VP[9] * z + VP[13]) / w, w]; };
+
+  // ---- what is shown ----
+  let state = null, actors = [], first = true, alive = true, rafId = 0, timerId = 0, dirty = true, frames = 0, lastT = 0;
+  let scale = 1, eager = false, labKey = "";                 // scale: the picture is drawn smaller (and stretched) on a device that cannot keep up
+  const pace = { sum: 0, n: 0, stage: 0, before: 0, slow: false };
+  const cam = { base: 0, baseTo: 0, off: 0, pitch: .92, dist: 14, sy: 0, fov: .62 };   // base: the side the player sits on; off: how far the board was turned by hand
+  let eye = [0, 0, 1], F = [0, 0, -1], R = [1, 0, 0], Up = [0, 1, 0], VP = null, asp = 1;
+  const lamp = { x: 2, z: 2, h: 4.4, tx: 2, tz: 2, at: -1e9 };
+  const KEY = [];                         // the corners that must stay inside the picture: the frame, and the heads of the tallest pieces
+  for (const x of [-1, 1]) for (const z of [-1, 1]) KEY.push([x * 4.32, 0, z * 4.32], [x * 4.32, -.34, z * 4.32], [x * 3.85, 1.46, z * 3.85]);
+
+  function camera() {
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), yaw = cam.base + cam.off;
+    eye = [cam.dist * Math.sin(yaw) * cp, cam.dist * sp, cam.dist * Math.cos(yaw) * cp];
+    const fl = Math.hypot(...eye); F = eye.map((v) => -v / fl);
+    R = [-F[2], 0, F[0]]; const rl = Math.hypot(R[0], R[2]); R = [R[0] / rl, 0, R[2] / rl];
+    Up = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+    const V = new Float32Array([R[0], Up[0], -F[0], 0, R[1], Up[1], -F[1], 0, R[2], Up[2], -F[2], 0,
+      -(R[0] * eye[0] + R[1] * eye[1] + R[2] * eye[2]), -(Up[0] * eye[0] + Up[1] * eye[1] + Up[2] * eye[2]), F[0] * eye[0] + F[1] * eye[1] + F[2] * eye[2], 1]);
+    const t = 1 / Math.tan(cam.fov / 2), n = 2, f = 90, P = new Float32Array(16);
+    P[0] = t / asp; P[5] = t; P[9] = -cam.sy; P[10] = (f + n) / (n - f); P[11] = -1; P[14] = 2 * f * n / (n - f);
+    VP = mul(P, V);
+  }
+  // the camera steps back or forward, and the picture slides up or down, until the whole board just fills the canvas
+  function fit() {
+    for (let i = 0; i < 3; i++) {
+      camera();
+      let xm = 0, y0 = 1e9, y1 = -1e9;
+      for (const k of KEY) { const p = proj(k[0], k[1], k[2]); xm = Math.max(xm, Math.abs(p[0])); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+      cam.sy -= (y0 + y1) / 2;
+      cam.dist = Math.max(9, Math.min(70, cam.dist * Math.max(xm, (y1 - y0) / 2) / .97));
+    }
+    camera();
+  }
+  function resize() {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), W = Math.max(2, Math.round(w * dpr * scale)), H = Math.max(2, Math.round(h * dpr * scale));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; dirty = true; }
+    asp = w / h;
+    return true;
+  }
+  // pieces are "actors" that glide from where they are drawn to where the position says they stand
+  function cast(b) {
+    const want = []; for (let i = 0; i < 64; i++) if (b[i]) want.push(i);
+    const free = actors.filter((a) => !a.dying), next = actors.filter((a) => a.dying), open = [];
+    for (const s of want) { const i = free.findIndex((a) => a.sq === s && a.code === b[s]); if (i >= 0) next.push(free.splice(i, 1)[0]); else open.push(s); }
+    for (const s of open) {
+      let best = -1, bd = 1e9;
+      free.forEach((a, i) => { if (a.code !== b[s]) return; const d = Math.hypot(a.x - sqX(s), a.z - sqZ(s)); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) { const a = free.splice(best, 1)[0]; Object.assign(a, { sq: s, fx: a.x, fz: a.z, t: 0, len: bd }); next.push(a); }
+      else next.push({ code: b[s], sq: s, x: sqX(s), z: sqZ(s), y: 0, lift: 0, fx: sqX(s), fz: sqZ(s), t: 1, len: 0, born: first ? 1 : 0, alpha: 1 });
+    }
+    for (const a of free) { a.dying = true; next.push(a); }           // a captured piece fades away
+    actors = next;
+    if (first || settings.motion === false) {
+      actors = actors.filter((a) => !a.dying);
+      for (const a of actors) { a.t = 1; a.born = 1; a.x = sqX(a.sq); a.z = sqZ(a.sq); a.y = 0; }
+    }
+    first = false;
+  }
+  function update(s) {
+    const turned = state && state.orient !== s.orient;
+    state = s; cast(s.b);
+    cam.baseTo = s.orient === "w" ? 0 : Math.PI;
+    if (!turned || settings.motion === false) cam.base = cam.baseTo;      // "Flip board" swings the camera round; everything else leaves it alone
+    dirty = true; kick();
+  }
+  function draw(mesh, M, o) {
+    const m = buf[mesh];
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.b);
+    gl.vertexAttribPointer(aP, 3, gl.FLOAT, false, 24, 0); gl.vertexAttribPointer(aN, 3, gl.FLOAT, false, 24, 12);
+    gl.uniformMatrix4fv(U.uM, false, M);
+    gl.uniform3fv(U.uA, o.a); gl.uniform3fv(U.uB, o.b || o.a);
+    gl.uniform1f(U.uBoard, o.board ? 1 : 0); gl.uniform1f(U.uFlat, o.flat ? 1 : 0); gl.uniform1f(U.uAlpha, o.alpha === undefined ? 1 : o.alpha);
+    gl.uniform1f(U.uShine, o.shine || 30); gl.uniform1f(U.uSpec, o.spec || 0); gl.uniform1f(U.uRim, o.rim || 0);
+    gl.drawArrays(gl.TRIANGLES, 0, m.n);
+  }
+  // a knight is turned so that its head is seen from the side, the way it is drawn in every chess book
+  const model = (a) => trs(a.x, a.y + a.lift, a.z, (chColor(a.code) === "w" ? Math.PI : 0) + (chType(a.code) === "n" ? 1.5708 : 0), .2 + .8 * a.born);
+  function labels() {                     // a–h and 1–8 on the rim of the board, written on a see-through sheet over the picture
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const key = [w, h, dpr, cam.base + cam.off, cam.pitch, cam.dist, cam.sy].map((v) => Math.round(v * 1000)).join(",");
+    if (key === labKey) return;
+    labKey = key;
+    if (lab.width !== Math.round(w * dpr) || lab.height !== Math.round(h * dpr)) { lab.width = Math.round(w * dpr); lab.height = Math.round(h * dpr); }
+    pen.setTransform(dpr, 0, 0, dpr, 0, 0); pen.clearRect(0, 0, w, h);
+    pen.textAlign = "center"; pen.textBaseline = "middle"; pen.fillStyle = "rgba(255,244,225,.72)";
+    const t = 1 / Math.tan(cam.fov / 2);
+    const put = (txt, x, z) => { const p = proj(x, -.012, z), px = Math.max(7, Math.min(15, .27 * t / p[2] * h / 2)); pen.font = `800 ${px.toFixed(1)}px system-ui,sans-serif`; pen.fillText(txt, (p[0] * .5 + .5) * w, (.5 - p[1] * .5) * h); };
+    const hx = eye[0] / Math.hypot(eye[0], eye[2]), hz = eye[2] / Math.hypot(eye[0], eye[2]);
+    for (const side of [-1, 1]) {         // only on the edges that face the viewer: the far ones are behind the pieces
+      const az = Math.max(0, Math.min(1, (side * hz + .25) * 4)), ax = Math.max(0, Math.min(1, (side * hx + .25) * 4));
+      for (let i = 0; i < 8; i++) {
+        if (az > 0) { pen.globalAlpha = az; put("abcdefgh"[i], i - 3.5, side * 4.16); }
+        if (ax > 0) { pen.globalAlpha = ax; put(String(8 - i), side * 4.16, i - 3.5); }
+      }
+    }
+    pen.globalAlpha = 1;
+  }
+  function frame(now) {
+    rafId = 0;
+    if (!alive) return;
+    if (!cv.isConnected) return destroy();                            // the board was taken off the page
+    const gap = now - lastT, dt = Math.min(.05, gap / 1000 || .016); lastT = now;
+    if (document.visibilityState === "hidden" || !state) return;
+    if (!resize()) { if (!window.ResizeObserver) kick(500); return; }  // not on screen: the size watcher below starts the drawing again
+    const motion = settings.motion !== false;
+    // A device that cannot keep up gets a smaller picture. It is measured by the time from one frame to the next while something moves.
+    // If a smaller picture is no faster (the pixels were not what held it up), the full-size picture comes back.
+    if (eager && gap < 1000) { pace.sum += gap; pace.n++; }
+    if (pace.n >= 24) {
+      const avg = pace.sum / pace.n; pace.sum = pace.n = 0; pace.slow = avg > 45;
+      if (pace.stage === 0) { if (avg > 45) { pace.before = avg; pace.stage = 1; scale = .7; } }
+      else if (pace.stage === 1) { if (avg > pace.before * .8) { scale = 1; pace.stage = 3; } else if (avg > 45) { pace.before = avg; pace.stage = 2; scale = .5; } else pace.stage = 3; }
+      else if (pace.stage === 2) { if (avg > pace.before * .8) scale = .7; pace.stage = 3; }
+      resize();
+    }
+    // the lamp: over the spot that is pointed at, otherwise a slow circle
+    const idle = now - lamp.at > 2600;
+    if (idle && motion) { const a = now / 3200; lamp.tx = Math.sin(a) * 3.4; lamp.tz = Math.cos(a) * 3.4; }
+    const k = 1 - Math.exp(-dt * 7), lx = lamp.x, lz = lamp.z;
+    lamp.x += (lamp.tx - lamp.x) * k; lamp.z += (lamp.tz - lamp.z) * k;
+    const lampMoves = Math.abs(lamp.x - lx) + Math.abs(lamp.z - lz) > .0005;
+    let moving = false;
+    if (Math.abs(cam.baseTo - cam.base) > .001) { cam.base += (cam.baseTo - cam.base) * (1 - Math.exp(-dt * 6)); moving = true; } else cam.base = cam.baseTo;
+    for (const a of actors) {
+      if (a.t < 1) { a.t = Math.min(1, a.t + dt / (.2 + .035 * a.len)); moving = true; }
+      const e = a.t * a.t * (3 - 2 * a.t);
+      a.x = a.fx + (sqX(a.sq) - a.fx) * e; a.z = a.fz + (sqZ(a.sq) - a.fz) * e;
+      a.y = Math.sin(Math.PI * a.t) * (chType(a.code) === "n" ? .55 : .14) * Math.min(1, a.len);
+      const up = !a.dying && a.sq === state.selected ? .2 : 0;        // the piece in the hand floats a little above the board
+      if (Math.abs(up - a.lift) > .002 && motion) { a.lift += (up - a.lift) * (1 - Math.exp(-dt * 16)); moving = true; } else a.lift = up;
+      if (a.born < 1) { a.born = Math.min(1, a.born + dt * 5); moving = true; }
+      if (a.dying) { a.alpha -= dt * 4.5; moving = true; }
+    }
+    actors = actors.filter((a) => !a.dying || a.alpha > 0);
+    const glow = state.selected >= 0 || state.check >= 0;              // these two lights breathe
+    if (!moving && !lampMoves && !dirty && !(glow && motion)) { eager = false; if (motion) kick(idle ? 40 : 0); return; }
+    dirty = false; frames++;
+    fit(); labels();
+    const theme = CHESS_BOARDS[has(CHESS_BOARDS, settings.board) ? settings.board : "classic"], accent = rgb((ACCENTS[settings.accent] || ACCENTS.purple)[0]);
+    const pulse = motion ? .78 + .22 * Math.sin(now / 260) : 1;
+    const Lp = new Float32Array([lamp.x, lamp.h, lamp.z, 0, 9, 0, 0, 9, 0]), Lc = new Float32Array([2.5, 2.25, 1.9, 0, 0, 0, 0, 0, 0]);
+    const sel = state.selected >= 0 ? actors.find((a) => a.sq === state.selected && !a.dying) : null;
+    if (sel) { Lp.set([sel.x, 1.5, sel.z + .01], 3); Lc.set(accent.map((c) => c * 2.6 * pulse), 3); }
+    if (state.check >= 0) { Lp.set([sqX(state.check), 1.7, sqZ(state.check)], 6); Lc.set([2.6 * pulse, .25, .2], 6); }
+    gl.viewport(0, 0, cv.width, cv.height);
+    gl.clearColor(0, 0, 0, 0); gl.clearStencil(0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U["uLp[0]"], Lp); gl.uniform3fv(U["uLc[0]"], Lc);
+    const I = trs(0, 0, 0);
+    draw("frame", I, { a: [.19, .13, .095], shine: 24, spec: .25 });
+    gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);       // remember where the playing surface is
+    draw("top", I, { a: rgb(theme.light), b: rgb(theme.dark), board: true, shine: 60, spec: .5 });
+    // shadows: every piece flattened onto the board along the rays of the lamp; each pixel is darkened once
+    gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -2);
+    const S = new Float32Array([lamp.h, 0, 0, 0, -lamp.x, 0, -lamp.z, -1, 0, 0, lamp.h, 0, 0, 0, 0, lamp.h]);
+    for (const a of actors) draw(chType(a.code) + "s", mul(S, model(a)), { a: [0, 0, .02], flat: true, alpha: .36 * Math.max(0, a.alpha) });
+    gl.disable(gl.STENCIL_TEST);
+    // marks on the squares
+    const mark = (s, mesh, col, alpha) => { if (s >= 0 && s < 64) draw(mesh, trs(sqX(s), .004, sqZ(s)), { a: col, flat: true, alpha }); };
+    if (state.last) { mark(state.last.from, "cell", [.98, .86, .30], .42); mark(state.last.to, "cell", [.98, .86, .30], .42); }
+    mark(state.selected, "cell", accent, .5); mark(state.check, "cell", [.95, .2, .2], .5 + .2 * pulse);
+    mark(state.hintFrom, "cell", [.2, .85, .5], .55); mark(state.hintTo, "cell", [.2, .85, .5], .55); mark(state.wrong, "cell", [.95, .2, .2], .6);
+    if (state.legal) for (const s in state.targets) mark(Number(s), state.targets[s] ? "ring" : "dot", state.targets[s] ? [.9, .25, .25] : [.08, .1, .16], state.targets[s] ? .8 : .5);
+    mark(state.focus, "cursor", [1, 1, 1], .9);
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
+    // the pieces
+    for (const a of actors) {
+      const white = chColor(a.code) === "w";
+      if (a.alpha >= 1) gl.disable(gl.BLEND); else gl.enable(gl.BLEND);
+      draw(chType(a.code), model(a), white ? { a: [.95, .91, .82], shine: 46, spec: .55, rim: .25, alpha: Math.max(0, a.alpha) } : { a: [.17, .16, .20], shine: 64, spec: .95, rim: .55, alpha: Math.max(0, a.alpha) });
+    }
+    gl.disable(gl.BLEND);
+    // what comes next: at full speed while something moves; the lamp's own slow circle needs only every other frame
+    eager = moving || (lampMoves && !idle);
+    if (eager) kick(); else if (motion) kick(pace.slow ? 90 : 33);
+  }
+  function kick(wait) {
+    if (!alive || rafId) return;
+    if (timerId) { if (wait) return; clearTimeout(timerId); timerId = 0; }
+    if (wait) timerId = setTimeout(() => { timerId = 0; if (alive) rafId = requestAnimationFrame(frame); }, wait);
+    else rafId = requestAnimationFrame(frame);
+  }
+  function unkick() { if (rafId) cancelAnimationFrame(rafId); if (timerId) clearTimeout(timerId); rafId = timerId = 0; }
+
+  // ---- pointer: a tap picks a square, a drag turns the board, moving the pointer moves the lamp ----
+  function ray(ev) {
+    const r = cv.getBoundingClientRect(), nx = (ev.clientX - r.left) / r.width * 2 - 1, ny = 1 - (ev.clientY - r.top) / r.height * 2 - cam.sy, th = Math.tan(cam.fov / 2);
+    const d = [0, 1, 2].map((i) => F[i] + R[i] * nx * th * asp + Up[i] * ny * th), l = Math.hypot(...d);
+    return d.map((v) => v / l);
+  }
+  // the spot of the board under the pointer
+  function spotAt(ev) { const d = ray(ev), tp = -eye[1] / d[1]; return { x: eye[0] + d[0] * tp, z: eye[2] + d[2] * tp, ok: tp > 0 }; }
+  // Which square is meant? The line of sight through the pointer is followed through every piece: each piece is as wide, at
+  // every height, as its outline (CH3D_RADIUS). The first piece it enters is the one that was clicked; if it enters none, it is
+  // the square of the board under the pointer. (Worked out here in numbers rather than read back from the picture: that is exact
+  // on every graphics chip and never makes the browser wait for it.)
+  function squareAt(ev) {
+    if (!state || !resize()) return -1;
+    fit();
+    const d = ray(ev); let best = -1, bt = 1e9;
+    for (const a of actors) {
+      if (a.dying) continue;
+      const t = chType(a.code), s = .2 + .8 * a.born, by = a.y + a.lift, R = .42 * s;
+      const ox = eye[0] - a.x, oz = eye[2] - a.z, A = d[0] * d[0] + d[2] * d[2], B = ox * d[0] + oz * d[2], D = B * B - A * (ox * ox + oz * oz - R * R);
+      if (A < 1e-9 || D < 0) continue;                                    // the line of sight misses the upright tube round this piece
+      const q = Math.sqrt(D), t0 = Math.max(0, (-B - q) / A), t1 = Math.min(bt, (-B + q) / A);
+      for (let i = 0; i <= 28 && t0 < t1; i++) {
+        const tt = t0 + (t1 - t0) * i / 28, h = (eye[1] + d[1] * tt - by) / s;
+        if (h < 0 || h > CH3D_HEIGHT[t]) continue;
+        if (Math.hypot(eye[0] + d[0] * tt - a.x, eye[2] + d[2] * tt - a.z) / s <= CH3D_RADIUS[t][Math.round(h / .02)]) { bt = tt; best = a.sq; break; }
+      }
+    }
+    if (best < 0) { const h = spotAt(ev), c = Math.floor(h.x + 4), row = Math.floor(h.z + 4); if (h.ok && c >= 0 && c < 8 && row >= 0 && row < 8) best = row * 8 + c; }
+    return best;
+  }
+  const aim = (ev) => { const h = spotAt(ev); if (h.ok) { lamp.tx = Math.max(-5, Math.min(5, h.x)); lamp.tz = Math.max(-5, Math.min(5, h.z)); lamp.at = performance.now(); kick(); } };
+  let down = null;
+  const onDown = (e) => { down = { x: e.clientX, y: e.clientY, off: cam.off, pitch: cam.pitch, drag: false, id: e.pointerId, mouse: e.pointerType === "mouse" }; aim(e); };
+  const onMove = (e) => {
+    if (down && e.pointerId === down.id) {
+      const dx = e.clientX - down.x, dy = e.clientY - down.y;
+      if (!down.drag && Math.hypot(dx, dy) > 7) { down.drag = true; cv.classList.add("turning"); try { cv.setPointerCapture(e.pointerId); } catch {} }
+      if (down.drag) {
+        cam.off = down.off - dx * .008;
+        if (down.mouse) cam.pitch = Math.max(.5, Math.min(1.35, down.pitch + dy * .006));
+        dirty = true; kick(); return;
+      }
+    }
+    aim(e);
+  };
+  const onUp = (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const wasDrag = down.drag; down = null; cv.classList.remove("turning");
+    if (wasDrag) return;
+    const s = squareAt(e);
+    if (s >= 0) pick(s);
+  };
+  const onCancel = () => { down = null; cv.classList.remove("turning"); };
+  const reset = () => { cam.off = 0; cam.pitch = .92; dirty = true; kick(); };      // back to the starting view
+  const onLost = (e) => { e.preventDefault(); if (alive) { destroy(); if (lost) lost(); } };   // the browser took the 3D context away
+  cv.addEventListener("pointerdown", onDown); cv.addEventListener("pointermove", onMove); cv.addEventListener("pointerup", onUp);
+  cv.addEventListener("pointercancel", onCancel); cv.addEventListener("webglcontextlost", onLost);
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { dirty = true; kick(); }) : null;
+  if (ro) ro.observe(cv);
+  const onShow = () => { dirty = true; kick(); };
+  document.addEventListener("visibilitychange", onShow);
+
+  function destroy() {
+    if (!alive) return;
+    alive = false; unkick(); chess3dLive.delete(api);
+    if (ro) ro.disconnect();
+    document.removeEventListener("visibilitychange", onShow);
+    try { gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
+    holder.remove();
+  }
+  // where a square is on the screen (the test scripts click there), and a few numbers for them to look at
+  cv.__view = {
+    screenOf(s, y = 0) {            // y: height above the board (a piece is best clicked on its body, not on the square under it)
+      resize(); fit();
+      const p = proj(sqX(s), y, sqZ(s)), r = cv.getBoundingClientRect();
+      return { x: r.left + (p[0] * .5 + .5) * r.width, y: r.top + (.5 - p[1] * .5) * r.height };
+    },
+    pixel(x, y) {                   // the colour of the picture at a point of the page, from a frame drawn this instant
+      unkick(); dirty = true; frame(performance.now());
+      const r = cv.getBoundingClientRect(), px = new Uint8Array(4);
+      gl.readPixels(Math.floor((x - r.left) / r.width * cv.width), cv.height - 1 - Math.floor((y - r.top) / r.height * cv.height), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return Array.from(px);
+    },
+    info: () => ({ pieces: actors.filter((a) => !a.dying).length,
+      board: actors.filter((a) => !a.dying).reduce((o, a) => { o[a.sq] = chColor(a.code) === "w" ? chType(a.code).toUpperCase() : chType(a.code); return o; }, Array(64).fill(".")).join(""),
+      lifted: actors.filter((a) => a.lift > .1).map((a) => a.sq), moving: actors.some((a) => a.t < 1 || a.dying) || Math.abs(cam.baseTo - cam.base) > .001, frames, lamp: [lamp.x, lamp.z], yaw: cam.base + cam.off, pitch: cam.pitch, dist: cam.dist, scale, stage: pace.stage, slow: pace.slow, heights: CH3D_HEIGHT })
+  };
+  const setFocus = (s) => { if (state && state.focus !== s) { state.focus = s; dirty = true; kick(); } };   // the square the keyboard is on
+  const api = { update, destroy, reset, setFocus, canvas: cv };
+  chess3dLive.add(api);
+  return api;
+}
+
 /* --- Board widget: draws a position and turns clicks / keyboard into legal moves --- */
 /* api: { st(), orient(), canMove(), marks() -> { last, hintFrom, hintTo, wrong }, onMove(move) } */
 function chessBoardWidget(wrap, api) {
   wrap.innerHTML = `
-    <div class="chess-board" id="chBoard" role="grid" aria-label="Chess board"></div>
-    <div class="chess-promo hidden" id="chPromo">
+    <div class="chess-view" role="group" aria-label="Board view">
+      <button type="button" class="chess-view-btn chess-view-reset hidden" data-view-reset>⟲ Reset view</button>
+      <button type="button" class="chess-view-btn" data-view="2d" aria-pressed="true">2D</button>
+      <button type="button" class="chess-view-btn" data-view="3d" aria-pressed="false">3D</button>
+    </div>
+    <div class="chess-board" id="${api.id || "chBoard"}" role="grid" aria-label="Chess board"></div>
+    <p class="chess-3d-tip hidden">${window.matchMedia && matchMedia("(pointer:coarse)").matches ? "Swipe sideways to turn the board · the lamp follows your finger" : "Drag to turn and tilt the board · the lamp follows your pointer"}</p>
+    <div class="chess-promo hidden" id="${api.id ? api.id + "Promo" : "chPromo"}">
       <div class="chess-promo-title">Promote to</div>
-      <div class="chess-promo-btns" id="chPromoBtns"></div>
-      <button class="btn btn-small" id="chPromoCancel" type="button">Cancel</button>
+      <div class="chess-promo-btns"${api.id ? "" : ' id="chPromoBtns"'}></div>
+      <button class="btn btn-small chess-promo-cancel"${api.id ? "" : ' id="chPromoCancel"'} type="button">Cancel</button>
     </div>`;
   const board = wrap.querySelector(".chess-board"), promoEl = wrap.querySelector(".chess-promo"), promoBtns = wrap.querySelector(".chess-promo-btns");
   let selected = -1, selMoves = [], promo = null;
+  let view = null, viewAsked = false;          // v11: the 3D picture of the same board, when it is switched on
 
+  // v11: 2D / 3D. The choice is a setting, so it is remembered (and follows the account).
+  function showView(on, quiet) {
+    if (on && !view) {
+      view = chess3d(wrap, board, pickSq, () => { view = null; showView(false, true); toast("The browser closed the 3D picture, so the board is back in 2D. Press 3D to open it again."); });
+      if (!view && !quiet) toast("3D needs WebGL, and this browser has it switched off. The board stays in 2D.", 5000);
+    }
+    if (!on && view) { view.destroy(); view = null; }
+    wrap.classList.toggle("is-3d", !!view);
+    wrap.querySelectorAll("[data-view]").forEach((b) => { const act = (b.dataset.view === "3d") === !!view; b.classList.toggle("active", act); b.setAttribute("aria-pressed", String(act)); });
+    wrap.querySelector(".chess-3d-tip").classList.toggle("hidden", !view);
+    wrap.querySelector("[data-view-reset]").classList.toggle("hidden", !view);
+  }
+  wrap.querySelector(".chess-view").addEventListener("click", (e) => {
+    if (e.target.closest("[data-view-reset]")) { if (view) view.reset(); return; }
+    const b = e.target.closest("[data-view]");
+    if (!b) return;
+    const on = b.dataset.view === "3d";
+    showView(on);
+    if (!!settings.chess3d !== !!view) { settings.chess3d = !!view; saveSettings(); }
+    render();
+  });
   function clear() { selected = -1; selMoves = []; promo = null; promoEl.classList.add("hidden"); }
   function render(landSq = -1) {
     const st = api.st(), orient = api.orient(), mk = api.marks();
@@ -1880,16 +2672,24 @@ function chessBoardWidget(wrap, api) {
     }
     board.innerHTML = html;
     if (focused !== null) board.querySelector(`[data-sq="${focused}"]`)?.focus(); // keep keyboard focus across re-renders
+    if (!viewAsked) { viewAsked = true; showView(!!settings.chess3d, true); }
+    if (view) view.update({ b: st.b, orient, selected, targets: Object.fromEntries(selMoves.map((m) => [m.to, !!m.captured])), last: mk.last || null, check: checkSq,
+      hintFrom: mk.hintFrom ?? -1, hintTo: mk.hintTo ?? -1, wrong: mk.wrong ?? -1, legal: settings.legal !== false,
+      focus: focusSq() });
   }
+  // the 3D picture shows which square the keyboard is on (the flat board, which holds the keyboard focus, cannot be seen then)
+  function focusSq() { const el = document.activeElement; return el && board.contains(el) && el.dataset.sq !== undefined ? Number(el.dataset.sq) : -1; }
+  board.addEventListener("focusin", () => { if (view) view.setFocus(focusSq()); });
+  board.addEventListener("focusout", () => { setTimeout(() => { if (view) view.setFocus(focusSq()); }, 0); });
   function showPromo() {
     promoBtns.innerHTML = ["q", "r", "b", "n"].map((t) =>
       `<button type="button" class="chess-promo-btn" data-promo="${t}" aria-label="Promote to ${CHESS_NAMES[t]}">${chPieceHTML(promo.color === "w" ? t.toUpperCase() : t)}</button>`).join("");
     promoEl.classList.remove("hidden");
   }
-  board.addEventListener("click", (e) => {
-    const cell = e.target.closest("[data-sq]");
-    if (!cell || promo || !api.canMove()) return;
-    const st = api.st(), sq = Number(cell.dataset.sq);
+  board.addEventListener("click", (e) => { const cell = e.target.closest("[data-sq]"); if (cell) pickSq(Number(cell.dataset.sq)); });
+  function pickSq(sq) {                        // a square was chosen, on the flat board or in the 3D picture
+    if (promo || !api.canMove()) return;
+    const st = api.st();
     if (selected >= 0 && sq !== selected) {
       const options = selMoves.filter((m) => m.to === sq);
       if (options.length) {
@@ -1906,7 +2706,7 @@ function chessBoardWidget(wrap, api) {
       Sound.play(440, .04, "sine", .03);
     } else { selected = -1; selMoves = []; }
     render();
-  });
+  }
   board.addEventListener("keydown", (e) => { // arrow keys walk the board; Enter / Space click the focused square
     const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     const cell = e.target.closest("[data-sq]");
@@ -1917,7 +2717,7 @@ function chessBoardWidget(wrap, api) {
     if (r >= 0 && r < 8 && c >= 0 && c < 8) cells[r * 8 + c].focus();
   });
   promoEl.addEventListener("click", (e) => {
-    if (e.target.closest("#chPromoCancel")) { promo = null; promoEl.classList.add("hidden"); return; }
+    if (e.target.closest(".chess-promo-cancel")) { promo = null; promoEl.classList.add("hidden"); return; }
     const b = e.target.closest("[data-promo]");
     if (!b || !promo) return;
     const piece = promo.color === "w" ? b.dataset.promo.toUpperCase() : b.dataset.promo;
@@ -1925,7 +2725,7 @@ function chessBoardWidget(wrap, api) {
     clear();
     if (move) api.onMove(move); else render();
   });
-  return { render, clear };
+  return { render, clear, destroy: () => { if (view) { view.destroy(); view = null; } } };
 }
 
 /* --- Play: vs computer (3 levels, opening book) or 2 players on one device --- */
@@ -2247,6 +3047,7 @@ function chessGame(mount) {
       if (!over) save();
       stopAI();
       clearInterval(clockTimer);
+      widget.destroy();
       mount.innerHTML = "";
     }
   };
@@ -2396,7 +3197,7 @@ function chessPuzzle(mount) {
   return {
     kind: "puzzle",
     refresh: render,
-    destroy() { alive = false; token++; clearTimeout(timer); mount.innerHTML = ""; }
+    destroy() { alive = false; token++; clearTimeout(timer); widget.destroy(); mount.innerHTML = ""; }
   };
 }
 
@@ -2451,6 +3252,8 @@ function renderChessStats() {
  $("#legalToggle").addEventListener("change", (e) => { settings.legal = e.target.checked; saveSettings(); });
 
 /* ---------- Blue Lock: Striker Duel (solo) ---------- */
+// v11: Blue Lock has two ways to play. "Rival Battle" is a real four-a-side match (the block after this one);
+// "Striker Duel" is the penalty duel below. This block also holds what both share: the strikers, the pixel font and the figures.
 // v10: rebuilt as a pixel-art duel seen from behind your own player. You aim, charge and strike; then you keep goal.
 // The coin rules are the ones from v9: goal and save values per striker, tier multiplier, Flow State x1.5, +120 win / +40 draw.
 const BL_CARDS = [
@@ -2618,6 +3421,7 @@ function blNetArt() {                            // the net you look through whe
 
 function gameBlueLock() {
   let card = null, round = 1, goals = 0, saves = 0, conceded = 0, earned = 0, streak = 0, hist = [];
+  let mode = read("sgBLMode", "match") === "duel" ? "duel" : "match", stopMatch = null;      // which of the two games; the match looks after itself (blMatch)
   const rival = BL_RIVAL[rand(0, 3)];
   const mount = $("#gameMount");
   mount.innerHTML = `<div class="bl-stage bl-px">
@@ -2644,13 +3448,25 @@ function gameBlueLock() {
   function selectScreen() {
     refreshHUD();
     const saved = read("sgBLCard", null);
-    $("#blStage").innerHTML = `<div class="game-choice-list bl-cards">${BL_CARDS.map(c =>
+    $("#blBar").innerHTML = "";
+    $("#blStage").innerHTML = `<div class="bl-modes" role="group" aria-label="Kind of game">
+      <button type="button" class="bl-mode" data-blmode="match"><b>⚽ Rival Battle</b><small>A real 4-a-side match. First to ${BM.WIN} goals.</small></button>
+      <button type="button" class="bl-mode" data-blmode="duel"><b>🎯 Striker Duel</b><small>Penalties: 5 shots, 5 saves.</small></button></div>
+      <div class="game-choice-list bl-cards">${BL_CARDS.map(c =>
       `<button class="game-choice${saved === c.id ? " selected" : ""}" data-bl="${c.id}"><canvas class="bl-face" width="32" height="40" data-face="${c.id}" aria-hidden="true"></canvas>${c.name}<span class="rarity-mini">${c.rarity} TIER</span><br><small class="bl-role" style="color:${c.color}">${c.role}</small><br><small class="bl-desc">${c.desc}</small></button>`).join("")}</div>`;
     $$("#blStage [data-face]").forEach(el => blFigure(el.getContext("2d"), { x: 16, y: 38, H: 35, view: "front", look: blLook(BL_CARDS.find(c => c.id === el.dataset.face)), armL: .3, armR: .3 }));
+    const paintMode = () => {
+      $$("#blStage [data-blmode]").forEach(b => { const on = b.dataset.blmode === mode; b.classList.toggle("selected", on); b.setAttribute("aria-pressed", String(on)); });
+      $("#blRound").textContent = mode === "match" ? "RIVAL BATTLE · CHOOSE YOUR STRIKER" : "STRIKER DUEL · CHOOSE YOUR STRIKER";
+      $$("#blStage [data-bl]").forEach(b => { const c = BL_CARDS.find(c => c.id === b.dataset.bl); b.querySelector(".bl-desc").textContent = mode === "match" ? BM_TRAIT[c.id] : c.desc; });
+    };
+    $$("#blStage [data-blmode]").forEach(b => b.addEventListener("click", () => { mode = b.dataset.blmode; write("sgBLMode", mode); paintMode(); }));
+    paintMode();
     $$("#blStage [data-bl]").forEach(b => b.addEventListener("click", () => {
       card = BL_CARDS.find(c => c.id === b.dataset.bl);
       write("sgBLCard", card.id);
       $("#blStage").innerHTML = ""; cv.classList.remove("hidden"); mount.querySelector(".bl-stage").classList.add("playing");
+      if (mode === "match") { stopMatch = blMatch({ card, rival, cv, mount, log }); return; }
       log(`${card.name} locked in (${card.rarity} tier, ×${BL_MULT[card.rarity]} coins). 5 rounds vs ${escapeHTML(rival)}.`);
       refreshHUD(); look = blLook(card); lookGK = blLook(card, true); go("s_intro"); last = 0; raf = requestAnimationFrame(frame);
     }));
@@ -2972,15 +3788,698 @@ function gameBlueLock() {
   cv.addEventListener("pointerup", () => { drag = null; strike(); }, sig);
   cv.addEventListener("pointercancel", () => { drag = null; charging = false; charge = 0; }, sig);
   window.addEventListener("keydown", (e) => {
-    if (currentGame !== "bluelock" || !card || phase === "full") return;
+    if (currentGame !== "bluelock" || !card || phase === "full" || stopMatch) return;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS", "Space"].includes(e.code)) {
       e.preventDefault(); keys[e.code] = true;
       if (e.code === "Space" && !e.repeat && phase === "s_aim" && !charging) { charging = true; charge = 0; }
     }
   }, sig);
   window.addEventListener("keyup", (e) => { if (currentGame !== "bluelock") return; keys[e.code] = false; if (e.code === "Space" && card && phase !== "full") { e.preventDefault(); strike(); } }, sig);
-  gameCleanup = () => { cancelAnimationFrame(raf); abort.abort(); };
+  gameCleanup = () => { cancelAnimationFrame(raf); abort.abort(); if (stopMatch) stopMatch(); };
   selectScreen();
+}
+
+/* ---------- Blue Lock: Rival Battle (v11) ----------
+   The real match: four against four on a small pitch, seen from above in the same chunky pixels as the Striker Duel.
+   You are one player for the whole match (your striker); the other seven think for themselves.
+   As in the series, the first team to five goals wins; if nobody gets there, whoever leads when the clock runs out. */
+const BM = { L: 52, W: 32, GH: 3.2, BAR: 2.3, TIME: 150, WIN: 5, DT: 1 / 120,        // pitch 52 x 32 m, half goal width, bar height, seconds, goals to win
+  SHOT: [12.5, 8.5], KEEP: { see: .13, slow: .2, dive: 1, reach: 1.5, stand: 1.1 }, SLIDE: .65 };   // shot speed (m/s: base + per power), the keeper's reactions, how often your slide wins the ball
+const BM_LEVEL = { "Team Z": .9, "Barou XI": .95, "The Ubers": 1, "PxG": 1.04 };      // how sharp the rival team is
+const BM_TRAIT = {
+  isagi: "Spatial Vision: finds the open corner by himself.", bachira: "Dribbler: quick, and very hard to tackle.",
+  nagi: "Perfect Trap: controls any ball; the steadiest shot.", rin: "Complete Striker: a hard shot that rarely strays.",
+  chigiri: "The fastest runner on the pitch.", kunigami: "Cannon: keepers can only punch his shot away."
+};
+
+/* --- match core: no page and no canvas in here, so the test scripts can play whole matches with it in Node --- */
+function bmNew(card, rival, rnd = Math.random) {
+  const lv = BM_LEVEL[rival] || 1, P = [];
+  for (const team of [0, 1]) for (const [x, y, role] of [[21, 16, "st"], [16, 7, "wg"], [10, 21, "bk"], [1.1, 16, "gk"]]) {
+    const me = P.length === 0;
+    P.push({ i: P.length, team, role, me, hx: team ? BM.L - x : x, hy: team ? BM.W - y : y, x: 0, y: 0, vx: 0, vy: 0, fx: 1, fy: 0,
+      sp: role === "gk" ? 4.4 : me ? 5.9 + (card.speed - 1) * 2.2 : team ? 5.55 * lv : 5.7,
+      cool: 0, safe: 0, down: 0, lunge: 0, tried: false, tk: 0, wait: 0, hold: 0, react: 0, seen: -1, dive: 0, run: 0, kickT: 0 });
+  }
+  const m = { card, rival, lv, rnd, P, clock: 0, phase: "intro", pt: 0, time: BM.TIME, score: [0, 0], kick: 0, kicks: 0,
+    ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, owner: -1, last: -1, prev: -1, to: -1, toT: 0, shot: false, id: 0, spin: 0 },
+    charge: 0, charging: false, pShoot: false, pPass: false, call: 0, chase: [-1, -1], restart: null,
+    flow: 0, flowT: 0, stats: { goals: 0, flowGoals: 0, assists: 0, steals: 0, shots: 0, team: 0 }, ev: [] };
+  bmKickoff(m, 0);
+  return m;
+}
+const bmD = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const bmClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function bmKickoff(m, team) {               // everybody back to his own half; `team` has the ball on the centre spot
+  for (const p of m.P) Object.assign(p, { x: p.hx, y: p.hy, vx: 0, vy: 0, fx: p.team ? -1 : 1, fy: 0, cool: 0, safe: 0, down: 0, lunge: 0, dive: 0, tk: 0, wait: .4, hold: .6 });
+  const k = m.P[team ? 4 : 0];
+  k.x = BM.L / 2 + (team ? .7 : -.7); k.y = BM.W / 2;
+  Object.assign(m.ball, { x: BM.L / 2, y: BM.W / 2, z: 0, vx: 0, vy: 0, vz: 0, owner: k.i, last: k.i, prev: -1, to: -1, shot: false });
+  k.safe = 2.5; m.phase = "intro"; m.pt = 0; m.charge = 0; m.charging = false; m.call = 0;      // (1.3 s of that pass before the whistle)
+}
+function bmLane(m, p, x, y, w) {            // is the straight way from p to (x, y) free of the other team?
+  const dx = x - p.x, dy = y - p.y, l2 = dx * dx + dy * dy || 1;
+  for (const o of m.P) {
+    if (o.team === p.team || o.down > 0) continue;
+    const t = ((o.x - p.x) * dx + (o.y - p.y) * dy) / l2;
+    if (t > .08 && t < 1 && Math.hypot(o.x - p.x - dx * t, o.y - p.y - dy * t) < w) return false;
+  }
+  return true;
+}
+function bmTake(m, p) {                     // p now has the ball at his feet (or in his gloves)
+  const b = m.ball;
+  if (b.last !== p.i) { b.prev = b.last; b.last = p.i; }
+  Object.assign(b, { owner: p.i, vz: 0, z: 0, to: -1, shot: false });
+  p.safe = p.me ? .7 : .35; p.wait = .22 + m.rnd() * .2; p.hold = .7 + m.rnd() * .5;
+}
+function bmKick(m, p, ang, speed, lift, to, shot) {
+  const b = m.ball, cx = Math.cos(ang), cy = Math.sin(ang);
+  Object.assign(b, { owner: -1, x: p.x + cx * .9, y: p.y + cy * .9, z: .12, vx: cx * speed, vy: cy * speed, vz: lift, last: p.i, to, toT: 0, shot, id: ++m.kicks });
+  p.cool = .32; p.kickT = .25; p.fx = cx; p.fy = cy;
+  m.ev.push({ t: shot ? "shot" : "kick", by: p.i });
+}
+function bmPass(m, p, q) {                  // along the ground to a team-mate, aimed at where he will be when it arrives
+  const d = bmD(p, q), sp = bmClamp(7 + d * .75, 10, 19), t = d / sp * .8;
+  bmKick(m, p, Math.atan2(q.y + q.vy * t - p.y, q.x + q.vx * t - p.x), sp, d > 23 ? 4.5 : 0, q.i, false);
+}
+function bmShoot(m, p, power, aim) {        // aim: -1 = the post at the top of the screen, 1 = the bottom one, 0 = the striker picks the side the keeper is not on
+  const dir = p.team ? -1 : 1, c = m.card, me = p.me, flow = me && m.flowT > 0, k = m.P[p.team ? 3 : 7];
+  let ang = Math.atan2(p.fy, p.fx);
+  if (!me || p.fx * dir > .15) {
+    const a = Math.abs(aim) > .3 ? Math.sign(aim) * .93 : (k.y > BM.W / 2 ? -1 : 1) * (me ? (c.id === "isagi" ? .92 : .8) : p.role === "st" ? .66 + m.rnd() * .27 : .5 + m.rnd() * .4);
+    ang = Math.atan2(BM.W / 2 + a * (BM.GH - .3) - p.y, (p.team ? 0 : BM.L) - p.x);
+  }
+  const wild = (me ? .07 * c.steady * (c.id === "rin" ? .7 : 1) * (flow ? .5 : 1) : .085 / (p.team ? m.lv : 1)) * (power > 1 ? 2.4 : 1);
+  const pw = Math.min(1, power), speed = (BM.SHOT[0] + BM.SHOT[1] * pw) * (me ? c.pace * (flow ? 1.05 : 1) : .97);
+  bmKick(m, p, ang + (m.rnd() + m.rnd() - 1) * wild, speed, pw < .5 ? .5 : 1.1 + (pw - .5) * 5 + Math.max(0, power - 1) * 30, -1, true);
+  if (me) m.stats.shots++;
+}
+function bmFlow(m, n) {                     // good things fill the Flow meter; when it is full you play 20 seconds in Flow
+  if (m.flowT > 0) return;
+  m.flow = Math.min(3, m.flow + n);
+  if (m.flow >= 3) { m.flow = 0; m.flowT = 20; m.ev.push({ t: "flow" }); }
+}
+function bmTackle(m, p, car) {              // a computer player goes for the ball at car's feet
+  p.tk = .95;
+  const d = bmD(p, car) + .01, rel = (car.vx * (car.x - p.x) + car.vy * (car.y - p.y)) / d;             // > 0: the carrier is running away from him, < 0: straight at him
+  const slow = Math.hypot(car.vx, car.vy) < 1.5;                                                          // standing on the ball is asking for it
+  const ch = (p.team ? .45 * m.lv : .38) * (slow ? 1.7 : rel > 2.5 ? .55 : rel < -2.5 ? 1.3 : 1) * (car.me && m.card.id === "bachira" ? .6 : 1);
+  if (m.rnd() < ch) { bmTake(m, p); car.down = .3; car.cool = .5; m.charging = false; m.ev.push({ t: "tackle", by: p.i, on: car.i }); }
+  else { p.down = .4; m.ev.push({ t: "beaten", by: car.i, on: p.i }); }
+}
+function bmPassTarget(m, inp) {             // the team-mate you would pass to right now: the one you are pointing at
+  const p = m.P[0], mag = Math.hypot(inp.mx, inp.my), ax = mag > .2 ? inp.mx / mag : p.fx, ay = mag > .2 ? inp.my / mag : p.fy;
+  let best = null, bs = .15;
+  for (const q of m.P) {
+    if (q.team !== 0 || q.me) continue;
+    const d = bmD(p, q); if (d < 2 || d > 36) continue;
+    const s = ((q.x - p.x) * ax + (q.y - p.y) * ay) / d - d / 70 - (q.role === "gk" ? .25 : 0);
+    if (s > bs) { bs = s; best = q; }
+  }
+  return best;
+}
+function bmGoal(m, team) {                  // `team` has scored
+  const b = m.ball; let s = b.last >= 0 ? m.P[b.last] : null, a = b.prev >= 0 ? m.P[b.prev] : null;
+  if (s && s.team !== team && a && a.team === team) { s = a; a = null; }       // a shot that goes in off the keeper or a defender is still the shooter's goal
+  const ev = { t: "goal", team, by: s && s.team === team ? s.i : -1, assist: s && a && s.team === team && a.team === team && a !== s ? a.i : -1, flow: m.flowT > 0 };
+  m.score[team]++;
+  if (team === 0) {
+    if (ev.by === 0) { m.stats.goals++; if (ev.flow) m.stats.flowGoals++; bmFlow(m, 2); }
+    else { m.stats.team++; if (ev.assist === 0) { m.stats.assists++; bmFlow(m, 1); } }
+  }
+  m.ev.push(ev); m.phase = "goal"; m.pt = 0; m.kick = 1 - team; m.charging = false;
+}
+function bmOut(m, where) {                  // the ball left the pitch: who brings it back, and from where
+  const b = m.ball, lastTeam = b.last >= 0 ? m.P[b.last].team : 1, top = b.y < BM.W / 2;
+  let r;
+  if (where === "side") r = { team: 1 - lastTeam, x: bmClamp(b.x, 1.5, BM.L - 1.5), y: top ? .4 : BM.W - .4, name: "KICK-IN" };
+  else {
+    const def = where === "end0" ? 0 : 1;                                // whose goal line it crossed
+    r = lastTeam === def ? { team: 1 - def, x: def ? BM.L - .5 : .5, y: top ? .5 : BM.W - .5, name: "CORNER" } : { team: def, x: def ? BM.L - 4.5 : 4.5, y: BM.W / 2, name: "GOAL KICK" };
+  }
+  m.restart = r; m.phase = "dead"; m.pt = 0; m.charging = false; b.owner = -1; b.to = -1; b.shot = false;
+  m.ev.push({ t: "out", name: r.name, team: r.team });
+}
+function bmRestart(m) {                     // the nearest player of the team (the keeper for a goal kick) stands on the spot with the ball
+  const r = m.restart; let taker = r.name === "GOAL KICK" ? m.P[r.team ? 7 : 3] : null, bd = 1e9;
+  if (!taker) for (const p of m.P) if (p.team === r.team && p.role !== "gk") { const d = Math.hypot(p.x - r.x, p.y - r.y); if (d < bd) { bd = d; taker = p; } }
+  const cx = BM.L / 2 - r.x, cy = BM.W / 2 - r.y, cl = Math.hypot(cx, cy) || 1;
+  Object.assign(taker, { x: r.x, y: r.y, vx: 0, vy: 0, down: 0, lunge: 0, cool: 0, fx: cx / cl, fy: cy / cl });
+  for (const o of m.P) {                                                // the other team gives him five metres
+    if (o.team === r.team) continue;
+    const dx = o.x - r.x, dy = o.y - r.y, d = Math.hypot(dx, dy);
+    if (d < 5) { o.x = r.x + (d > .1 ? dx / d : cx / cl) * 5; o.y = r.y + (d > .1 ? dy / d : cy / cl) * 5; }
+  }
+  Object.assign(m.ball, { x: r.x, y: r.y, vx: 0, vy: 0 });
+  bmTake(m, taker); taker.safe = 1.1; taker.wait = .4; taker.hold = .5;
+  m.phase = "play"; m.restart = null; m.ev.push({ t: "whistle" });
+}
+function bmKeeper(m, p, dt) {               // a goalkeeper's mind: returns where he wants to go [x, y, how fast]
+  const b = m.ball, dir = p.team ? -1 : 1, gx = p.team ? BM.L - 1.1 : 1.1, cy = BM.W / 2, lv = p.team ? m.lv : .97;
+  if (b.owner === p.i) {                    // ball in his gloves: he looks for a free man, then gets rid of it
+    p.hold -= dt;
+    if (p.hold <= 0 && m.phase === "play") {
+      let best = null, bs = -1e9;
+      for (const q of m.P) {
+        if (q.team !== p.team || q === p) continue;
+        let open = 99; for (const o of m.P) if (o.team !== p.team) open = Math.min(open, bmD(o, q));
+        const s = Math.min(open, 7) + (bmLane(m, p, q.x, q.y, 1.4) ? 4 : -6) + (q.me ? 1.5 : 0) + m.rnd() * 2;
+        if (s > bs) { bs = s; best = q; }
+      }
+      if (best && bs > 5) bmPass(m, p, best); else bmKick(m, p, Math.atan2((m.rnd() - .5) * 14, dir * 20), 20, 9.5, -1, false);
+    }
+    return [gx + dir * 2 , cy, .5];
+  }
+  const mx = gx - dir * 1.1, bd = Math.hypot(b.x - mx, b.y - cy) || 1;          // (mx, cy) = the middle of his goal line
+  const at = (r) => [mx + Math.max(.6, Math.abs(b.x - mx) / bd * r) * dir, cy + bmClamp((b.y - cy) / bd * r, -BM.GH * .85, BM.GH * .85)];   // a spot r metres out, on the line from there to the ball
+  const car = b.owner >= 0 ? m.P[b.owner] : null;
+  if (!car && b.vx * dir < -5) {            // the ball is coming his way: where will it pass him?
+    const t = (p.x - b.x) / b.vx, yc = b.y + b.vy * t, tl = (gx - dir * 1.1 - b.x) / b.vx, yl = b.y + b.vy * tl;
+    if (t > 0 && t < 1.7 && Math.abs(yl - cy) < BM.GH + 1.6) {
+      if (p.seen !== b.id) { p.seen = b.id; p.react = (BM.KEEP.see + m.rnd() * BM.KEEP.slow + (m.rnd() < .1 ? .3 : 0)) / lv; }       // he needs a moment to see it (now and then a long one)
+      if (p.react > 0) return [p.x, p.y, 0];
+      p.dive = .25;                         // …then he throws himself at it
+      return [p.x, yc, BM.KEEP.dive * Math.min(1.06, lv)];
+    }
+  }
+  if (!car && Math.hypot(b.x - (gx - dir * 1.1), b.y - cy) < 10 && Math.hypot(b.vx, b.vy) < 9) {       // a loose ball in his area: he comes for it if he is first
+    let nd = 99; for (const o of m.P) if (o.team !== p.team) nd = Math.min(nd, bmD(o, b));
+    if (bmD(p, b) < nd + 1) return [b.x, b.y, 1.1];
+  }
+  if (car && car.team !== p.team) {
+    const dg = Math.hypot(car.x - (gx - dir * 1.1), car.y - cy);
+    if (dg < 10.5 && Math.abs(car.y - cy) < 8) {          // an attacker is through: he comes out at his feet, and smothers the ball if he gets there
+      const db = bmD(p, b);
+      if (db < 2 && car.safe < .4 && p.tk <= 0) {          // he dives at the attacker's feet: from close he holds the ball, at full stretch he can only knock it away
+        p.tk = .55; p.dive = .25;
+        if (m.rnd() < (db < 1.15 ? .88 : .6)) {
+          m.ev.push({ t: "save", by: p.i, on: car.i, feet: true });
+          if (db < 1.15) bmTake(m, p);
+          else { if (b.last !== p.i) { b.prev = b.last; b.last = p.i; } Object.assign(b, { owner: -1, vx: dir * (5 + m.rnd() * 3), vy: (m.rnd() - .5) * 10, vz: 2, to: -1, shot: false }); p.cool = .4; }
+          car.down = .35; car.cool = .5; m.charging = false;
+        } else p.down = .45;
+      }
+      return [...at(Math.min(dg + .5, 1.6 + Math.min(4.2, (11.5 - dg) * .75))), 1];
+    }
+  }
+  return [...at(1.6), .8];
+}
+function bmThink(m, p, dt) {                // an outfield computer player's mind: returns [x, y, speed] and kicks or tackles on the way
+  const b = m.ball, P = m.P, dir = p.team ? -1 : 1, ogx = p.team ? BM.L : 0, gx = BM.L - ogx, cy = BM.W / 2;
+  const car = b.owner >= 0 ? P[b.owner] : null, live = m.phase === "play";
+  if (car === p && live) {
+    let near = 99, no = null;
+    for (const o of P) if (o.team !== p.team && o.down <= 0) { const d = bmD(p, o); if (d < near) { near = d; no = o; } }
+    const dg = Math.hypot(gx - p.x, cy - p.y);
+    p.wait -= dt;
+    if (p.wait <= 0) {
+      p.wait = .16 + m.rnd() * .16;
+      const me = P[0];
+      if (p.team === 0 && m.call > 0 && bmD(p, me) > 3 && bmLane(m, p, me.x, me.y, 1)) { m.call = 0; bmPass(m, p, me); return [p.x, p.y, 0]; }      // you asked for it
+      const range = p.team ? 13.5 : 11;                                 // your own team-mates shoot only from close in: the rest is yours
+      if (dg < range && Math.abs(p.y - cy) < 8 && (dg < range - 4 || near < 2.4 || m.rnd() < .22)) { bmShoot(m, p, .72 + m.rnd() * .28, 0); return [p.x, p.y, 0]; }
+      if (near < 2.6 || m.rnd() < (p.role === "bk" ? .3 : .1)) {
+        let best = null, bs = -1e9;
+        for (const q of P) {
+          if (q.team !== p.team || q === p || q.role === "gk") continue;
+          const d = bmD(p, q); if (d < 4 || d > 30 || !bmLane(m, p, q.x, q.y, 1.3)) continue;
+          let open = 99; for (const o of P) if (o.team !== q.team) open = Math.min(open, bmD(o, q));
+          const s = (q.x - p.x) * dir * .5 + Math.min(open, 6) * 1.2 + (q.me ? 3 : 0) + m.rnd() * 2;
+          if (s > bs) { bs = s; best = q; }
+        }
+        if (best && (near < 2.6 || bs > 7)) { bmPass(m, p, best); return [p.x, p.y, 0]; }
+        if (near < 1.7 && Math.abs(p.x - ogx) < 16) { bmKick(m, p, Math.atan2((m.rnd() - .5) * 16, dir * 20), 18, 7, -1, false); return [p.x, p.y, 0]; }   // under pressure near his own goal: away with it
+      }
+    }
+    // dribble at the goal, swerving round whoever stands in the way
+    let ax = gx - p.x, ay = cy + bmClamp(p.y - cy, -4, 4) - p.y; const al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
+    if (no && near < 5) {
+      const ox = no.x - p.x, oy = no.y - p.y;
+      if (ox * ax + oy * ay > 0) { const side = ax * oy - ay * ox > 0 ? -1 : 1, k = 1.3 * (1 - near / 5); ax += -ay * side * k; ay += ax * side * k; }
+    }
+    return [p.x + ax * 6, bmClamp(p.y + ay * 6, 1.5, BM.W - 1.5), 1];
+  }
+  if (live && m.chase[p.team] === p.i) {
+    if (car && car.team !== p.team) {       // close him down from the goal side, and go for the ball when near enough
+      if (bmD(p, car) < 1.3 && p.tk <= 0 && car.safe <= 0 && car.role !== "gk") bmTackle(m, p, car);
+      return [car.x + Math.sign(ogx - car.x) * .8 + car.vx * .15, car.y + car.vy * .15, 1];
+    }
+    if (!car) { const t = Math.min(.8, bmD(p, b) / 9); return [b.x + b.vx * t, b.y + b.vy * t, 1]; }
+  }
+  // otherwise: keep the team's shape around the ball
+  const att = car ? car.team === p.team : b.last >= 0 && P[b.last].team === p.team, bx = b.x, by = b.y;
+  let tx, ty;
+  if (att) {
+    if (p.role === "wg") { tx = bx + dir * 10; ty = by < cy ? BM.W * .74 : BM.W * .26; }
+    else if (p.role === "bk") { tx = bx - dir * 11; ty = cy + (by - cy) * .4; }
+    else { tx = bx + dir * 9; ty = cy + (cy - by) * .25; }
+  } else {
+    if (p.role === "bk") { tx = ogx + (bx - ogx) * .5; ty = cy + (by - cy) * .55; }
+    else if (p.role === "wg") { tx = ogx + (bx - ogx) * .72; ty = by < cy ? cy + 4 : cy - 4; }
+    else { tx = ogx + (bx - ogx) * .9 + dir * 3; ty = cy + (by - cy) * .3; }
+  }
+  tx += Math.sin(m.clock * .7 + p.i * 2.1) * 1.5; ty += Math.cos(m.clock * .6 + p.i * 1.7) * 1.5;
+  return [bmClamp(tx, p.role === "bk" ? Math.min(ogx + dir * 7, ogx + dir * 30) : 4, p.role === "bk" ? Math.max(ogx + dir * 7, ogx + dir * 30) : BM.L - 4), bmClamp(ty, 3, BM.W - 3), .9];
+}
+function bmStep(m, inp, dt) {               // one small step of the whole match; inp = { mx, my, pass, shoot } from the player
+  const P = m.P, b = m.ball, cy = BM.W / 2;
+  m.pt += dt; m.clock += dt;
+  if (m.phase === "full") return;
+  for (const p of P) for (const k of ["cool", "safe", "down", "tk", "kickT", "react", "dive"]) if (p[k] > 0) p[k] = Math.max(0, p[k] - dt);
+  m.call = Math.max(0, m.call - dt);
+  if (m.flowT > 0) m.flowT = Math.max(0, m.flowT - dt);
+  if (m.phase === "intro") { if (m.pt >= 1.3) { m.phase = "play"; m.ev.push({ t: "whistle" }); } m.pShoot = inp.shoot; m.pPass = inp.pass; return; }
+  if (m.phase === "goal") {                 // the ball rolls into the net, everybody stops; then the next kick-off, or full time
+    for (const p of P) { p.vx *= 1 - Math.min(1, dt * 5); p.vy *= 1 - Math.min(1, dt * 5); p.x += p.vx * dt; p.y += p.vy * dt; }
+    b.vx *= 1 - Math.min(1, dt * 6); b.vy *= 1 - Math.min(1, dt * 6); b.x = bmClamp(b.x + b.vx * dt, -1.6, BM.L + 1.6); b.y += b.vy * dt; b.z = Math.max(0, b.z + (b.vz -= 9.8 * dt) * dt);
+    if (m.pt >= 2.4) { if (Math.max(m.score[0], m.score[1]) >= BM.WIN || m.time <= 0) { m.phase = "full"; m.pt = 0; m.ev.push({ t: "full" }); } else bmKickoff(m, m.kick); }
+    return;
+  }
+  const live = m.phase === "play", me = P[0];
+  // who goes for the ball: for each team the computer player who is nearest to it (a pass belongs to the man it was meant for)
+  if (b.to >= 0 && (b.toT += dt) > 2.2) b.to = -1;
+  for (const t of [0, 1]) {
+    m.chase[t] = -1;
+    if (!live || (b.owner >= 0 && P[b.owner].team === t)) continue;
+    if (b.to >= 0 && P[b.to].team === t) { if (!P[b.to].me) m.chase[t] = b.to; continue; }
+    let bd = 1e9;
+    for (const p of P) if (p.team === t && !p.me && p.role !== "gk" && p.down <= 0) { const d = bmD(p, b); if (d < bd) { bd = d; m.chase[t] = p.i; } }
+  }
+  // you
+  const mag = Math.hypot(inp.mx, inp.my), ix = mag > 1 ? inp.mx / mag : inp.mx, iy = mag > 1 ? inp.my / mag : inp.my;
+  const sDown = inp.shoot && !m.pShoot, sUp = !inp.shoot && m.pShoot, pDown = inp.pass && !m.pPass;
+  m.pShoot = inp.shoot; m.pPass = inp.pass;
+  if (live && me.down <= 0 && me.lunge <= 0) {
+    if (b.owner === 0) {
+      if (sDown) { m.charging = true; m.charge = 0; }
+      if (m.charging) {
+        m.charge = Math.min(1.2, m.charge + dt * 1.25);
+        if (sUp || m.charge >= 1.2) { m.charging = false; bmShoot(m, me, Math.max(.3, m.charge), iy); }
+      }
+      if (pDown && b.owner === 0) { m.charging = false; const q = bmPassTarget(m, inp); if (q) bmPass(m, me, q); else bmKick(m, me, Math.atan2(mag > .2 ? iy : me.fy, mag > .2 ? ix : me.fx), 13, 0, -1, false); }
+    } else {
+      m.charging = false;
+      if (sDown && me.tk <= 0) {            // no ball: the same button is a sliding tackle
+        const l = mag > .2 ? mag : 1, dx = mag > .2 ? inp.mx / l : me.fx, dy = mag > .2 ? inp.my / l : me.fy;
+        Object.assign(me, { lunge: .3, tried: false, tk: .75, vx: dx * 9.6, vy: dy * 9.6, fx: dx, fy: dy });
+        m.ev.push({ t: "lunge" });
+      }
+      if (pDown) m.call = 1.6;              // …and the pass button asks a team-mate for the ball
+    }
+  } else if (!live) m.charging = false;
+  // everybody moves
+  for (const p of P) {
+    let wx = 0, wy = 0, top = p.sp;
+    if (p.me) { wx = ix; wy = iy; top *= (b.owner === 0 ? .93 : 1) * (m.charging ? .8 : 1) * (m.flowT > 0 ? 1.08 : 1); }
+    else {
+      const [tx, ty, f] = p.role === "gk" ? bmKeeper(m, p, dt) : bmThink(m, p, dt), dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+      if (d > .25) { const k = p.dive > 0 ? 1 : Math.min(1, d / 1.5); wx = dx / d * k; wy = dy / d * k; }
+      top *= f * (b.owner === p.i ? .93 : 1);
+    }
+    if (p.lunge > 0) {                      // sliding: no steering; did the slide reach the ball?
+      p.lunge -= dt; p.vx *= 1 - dt * 2.2; p.vy *= 1 - dt * 2.2;
+      const car = b.owner >= 0 ? P[b.owner] : null;
+      if (car && car.team !== p.team && !p.tried && car.role !== "gk" && Math.hypot(p.x - b.x, p.y - b.y) < 1.25) {
+        p.tried = true;
+        if (m.rnd() < BM.SLIDE) { bmTake(m, p); car.down = .45; car.cool = .6; p.lunge = 0; m.stats.steals++; bmFlow(m, 1); m.ev.push({ t: "steal", by: p.i, on: car.i }); }
+      }
+      if (p.lunge <= 0 && b.owner !== p.i) p.down = .45;                  // a slide that misses costs time: he has to get up again
+    } else {
+      const k = Math.min(1, dt * (p.down > 0 ? 12 : p.dive > 0 ? 20 : 9));
+      if (p.down > 0) { wx = wy = 0; }
+      p.vx += (wx * top - p.vx) * k; p.vy += (wy * top - p.vy) * k;
+    }
+    p.x = bmClamp(p.x + p.vx * dt, -2, BM.L + 2); p.y = bmClamp(p.y + p.vy * dt, -1.5, BM.W + 1.5);
+    const v = Math.hypot(p.vx, p.vy);
+    p.run += v * dt;
+    if (v > .7 && p.kickT <= 0) { const k = Math.min(1, dt * 14); p.fx += (p.vx / v - p.fx) * k; p.fy += (p.vy / v - p.fy) * k; }
+    else if (v <= .7 && !p.me && b.owner !== p.i) { const k = Math.min(1, dt * 6), d = bmD(p, b) || 1; p.fx += ((b.x - p.x) / d - p.fx) * k; p.fy += ((b.y - p.y) / d - p.fy) * k; }   // standing still: watch the ball
+    const fl = Math.hypot(p.fx, p.fy) || 1; p.fx /= fl; p.fy /= fl;
+  }
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {          // nobody stands inside anybody else
+    const a = P[i], c = P[j], dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy);
+    if (d < .7 && d > .001) { const k = (.7 - d) / d / 2; a.x -= dx * k; a.y -= dy * k; c.x += dx * k; c.y += dy * k; }
+  }
+  if (b.owner >= 0 && P[b.owner].role === "gk") {                     // a keeper with the ball in his hands is left alone: the other team steps back
+    const k = P[b.owner];
+    for (const o of P) {
+      if (o.team === k.team) continue;
+      const dx = o.x - k.x, dy = o.y - k.y, d = Math.hypot(dx, dy);
+      if (d < 3.2) { const ux = d > .05 ? dx / d : (k.team ? -1 : 1), uy = d > .05 ? dy / d : 0; o.x = bmClamp(k.x + ux * 3.2, .3, BM.L - .3); o.y = bmClamp(k.y + uy * 3.2, .3, BM.W - .3); }
+    }
+  }
+  // the ball
+  if (m.phase === "dead") {                 // out of play: it rolls on for a moment, is put on the spot, and the game goes on
+    if (m.pt < .4) {                        // (it does not get far: there are boards round the pitch)
+      b.vx *= 1 - Math.min(1, dt * 7); b.vy *= 1 - Math.min(1, dt * 7);
+      b.x = bmClamp(b.x + b.vx * dt, -2.2, BM.L + 2.2); b.y = bmClamp(b.y + b.vy * dt, -1.8, BM.W + 1.8); b.z = Math.max(0, b.z + (b.vz -= 9.8 * dt) * dt);
+    }
+    else Object.assign(b, { x: m.restart.x, y: m.restart.y, z: 0, vx: 0, vy: 0, vz: 0 });
+    if (m.pt >= 1) bmRestart(m);
+    return;
+  }
+  if (b.owner >= 0) {
+    const o = P[b.owner], gk = o.role === "gk", d = gk ? .35 : .72 + .2 * Math.sin(o.run * 5), k = Math.min(1, dt * 20);
+    b.x += (o.x + o.fx * d - b.x) * k; b.y += (o.y + o.fy * d - b.y) * k; b.z = gk ? .9 : 0; b.vx = o.vx; b.vy = o.vy; b.vz = 0;
+    b.spin += Math.hypot(o.vx, o.vy) * dt * 2.2;
+  } else {
+    b.vz -= 9.8 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+    if (b.z <= 0) { b.z = 0; if (b.vz < -1.5) { b.vz *= -.5; b.vx *= .82; b.vy *= .82; } else b.vz = 0; }
+    const fr = Math.exp(-(b.z > 0 ? .12 : .62) * dt); b.vx *= fr; b.vy *= fr;
+    if (b.z === 0 && Math.hypot(b.vx, b.vy) < .25) b.vx = b.vy = 0;
+    b.spin += Math.hypot(b.vx, b.vy) * dt * 2.2;
+    let who = null, wd = 1e9;                                           // who gets to it first
+    for (const p of P) {
+      if (p.cool > 0 || p.down > 0) continue;
+      const gk = p.role === "gk" && Math.abs(p.x - (p.team ? BM.L : 0)) < 9.5, d = Math.hypot(p.x - b.x, p.y - b.y);
+      const r = gk ? (p.dive > 0 ? BM.KEEP.reach : BM.KEEP.stand) : b.to === p.i ? 1.25 : p.lunge > 0 ? 1.2 : .9;
+      if (d <= r && b.z <= (gk ? BM.BAR + .15 : 1.3) && d < wd) { wd = d; who = p; }
+    }
+    if (who) {
+      const p = who, gk = p.role === "gk", v = Math.hypot(b.vx - p.vx, b.vy - p.vy), from = b.last >= 0 ? P[b.last] : null, wasShot = b.shot && from && from.team !== p.team;
+      if (gk && wasShot && (v > 21.5 || wd > 1 || (from.me && m.card.id === "kunigami"))) {        // too hard to hold, or only his fingertips on it: pushed away, and the ball is still in play
+        if (b.last !== p.i) { b.prev = b.last; b.last = p.i; }
+        b.vx *= -.3; b.vy = (b.y > p.y ? 1 : -1) * (4 + m.rnd() * 4); b.vz = 3; b.shot = false; b.to = -1; p.cool = .5;
+        m.ev.push({ t: "save", by: p.i, punch: true, on: from.i });
+      } else if (!gk && v > 18 && b.to !== p.i && p.lunge <= 0 && !(p.me && m.card.id === "nagi")) {       // too fast to control: it bounces off him
+        if (b.last !== p.i) { b.prev = b.last; b.last = p.i; }
+        b.vx *= -.25; b.vy = b.vy * -.25 + (m.rnd() - .5) * 3; b.shot = false; b.to = -1; p.cool = .3;
+        m.ev.push({ t: "block", by: p.i });
+      } else {
+        if (wasShot && gk) m.ev.push({ t: "save", by: p.i, on: from.i });
+        else if (from && from.team !== p.team && !b.shot) m.ev.push({ t: "win", by: p.i });
+        bmTake(m, p);
+        if (p.lunge > 0) p.lunge = 0;
+      }
+    }
+  }
+  // over a line?
+  if (b.x < 0 || b.x > BM.L) {
+    const left = b.x < 0, dy = Math.abs(b.y - cy);
+    if (dy < BM.GH - .12 && b.z < BM.BAR) bmGoal(m, left ? 1 : 0);
+    else if (b.owner < 0 && dy < BM.GH + .14 && b.z < BM.BAR + .2) { b.x = left ? .05 : BM.L - .05; b.vx *= -.45; b.shot = false; m.ev.push({ t: "post" }); }      // post or bar: back into play
+    else bmOut(m, left ? "end0" : "end1");
+  } else if (b.y < 0 || b.y > BM.W) bmOut(m, "side");
+  if (m.phase === "play" && (m.time -= dt) <= 0) { m.time = 0; m.phase = "full"; m.pt = 0; m.ev.push({ t: "full" }); }
+}
+function bmCoins(m) {                       // what the match is worth: your own goals count most
+  const c = m.card, k = BL_MULT[c.rarity], s = m.stats, win = m.score[0] > m.score[1], draw = m.score[0] === m.score[1];
+  const earned = Math.round(((s.goals - s.flowGoals) * c.goal * 2 + s.flowGoals * c.goal * 3 + s.assists * 50 + s.team * 25) * k + Math.min(8, s.steals) * 8);
+  return { earned, bonus: win ? 200 : draw ? 70 : 0, win, draw };
+}
+
+/* --- match screen: the pixel picture, the sounds and the controls around the core above --- */
+function bmFigure(g, x, y, L, o) {          // a small player (about 13 px tall); x, y = the spot between his feet
+  // o: face 0 right · 1 towards you · 2 left · 3 away · step 0-3 (running) or -1 · pose "" | "flat" (sliding, diving, on the ground) | "cheer" | "kick" · s = -1 | 1 (which way he lies)
+  const R = [], r = (x0, y0, w, h, col) => R.push([x + x0, y + y0, w, h, col]), ink = "#0a0f1e", hand = L.gloves || L.skin;
+  if (o.pose === "flat") {
+    const s = o.s || 1, hx = (a, w) => (s > 0 ? a : -a - w + 1);
+    r(hx(-7, 1), -3, 1, 2, L.boots); r(hx(-6, 4), -3, 4, 2, L.socks); r(hx(-2, 1), -4, 1, 3, L.shorts); r(hx(-1, 4), -4, 4, 3, L.kit);
+    r(hx(3, 4), -5, 4, 4, L.skin); r(hx(3, 4), -5, 4, 1, L.hair); r(hx(3, 2), -4, 2, 1, L.hair); r(hx(7, 2), -4, 2, 1, hand);
+  } else {
+    const face = o.face, fx = face === 0 ? 1 : face === 2 ? -1 : 0, lift = o.step < 0 ? 0 : [0, -1, 0, 1][o.step];
+    for (const s of [-1, 1]) {
+      const up = lift === s || (o.pose === "kick" && s === 1) ? 1 : 0, lx = (s < 0 ? -2 : 1) + (up ? fx : 0);
+      r(lx, -3, 2, 2 - up, L.socks); r(lx, -1 - up, 2, 1, L.boots);
+    }
+    if (o.pose === "kick" && fx) r(fx * 3, -2, 1, 1, L.boots);
+    r(-2, -4, 5, 1, L.shorts); r(-2, -8, 5, 4, L.kit); r(-2, -8, 5, 1, L.kit2);
+    for (const s of [-1, 1]) {
+      if (o.pose === "cheer") { r(s * 3, -11, 1, 2, hand); r(s * 3, -9, 1, 1, L.kit); continue; }
+      const sw = lift === -s ? 1 : 0;
+      r(s * 3, -8 + sw, 1, 1, L.kit); r(s * 3, -7 + sw, 1, 2, hand);
+    }
+    r(-2, -12, 5, 4, L.skin);
+    if (face === 3) { r(-2, -12, 5, 3, L.hair); r(-2, -10, 5, 1, L.hair2); if (L.cut === "long") r(-2, -9, 5, 2, L.hair); }
+    else if (face === 1) {
+      r(-2, -12, 5, 1, L.hair); r(-2, -11, 1, 1, L.hair); r(2, -11, 1, 1, L.hair);
+      if (L.cut === "long") { r(-3, -11, 1, 4, L.hair); r(3, -11, 1, 4, L.hair); }
+      if (L.cut === "bob") { r(-2, -10, 1, 1, L.hair2); r(2, -10, 1, 1, L.hair2); }
+      r(-1, -10, 1, 1, ink); r(1, -10, 1, 1, ink);
+    } else {
+      r(-2, -12, 5, 1, L.hair); r(fx > 0 ? -2 : 1, -11, 2, 2, L.hair);
+      if (L.cut === "long") r(fx > 0 ? -3 : 2, -11, 2, 4, L.hair);
+      if (L.cut === "bob") r(fx > 0 ? -2 : 2, -9, 1, 1, L.hair2);
+      r(fx, -10, 1, 1, ink);
+    }
+    if (L.cut === "spiky") for (const sx of [-2, 0, 2]) r(sx, -13, 1, 1, L.hair);
+  }
+  g.fillStyle = ink; for (const q of R) g.fillRect(q[0] - 1, q[1] - 1, q[2] + 2, q[3] + 2);       // one dark outline round the whole figure…
+  for (const q of R) { g.fillStyle = q[4]; g.fillRect(q[0], q[1], q[2], q[3]); }                 // …then the colours
+}
+function blMatch(env) {                     // env: { card, rival, cv, mount, log }; returns a function that stops the match
+  const { card, rival, cv, mount, log } = env, $m = (s) => mount.querySelector(s);
+  const m = bmNew(card, rival), screen = cv.getContext("2d"), sheet = document.createElement("canvas");
+  sheet.width = 256; sheet.height = 160;
+  const g = sheet.getContext("2d"), rawRect = g.fillRect.bind(g);
+  g.fillRect = (x, y, w, h) => { const x0 = Math.round(x), y0 = Math.round(y); rawRect(x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0); };   // snap everything to whole pixels
+  const touch = matchMedia("(pointer:coarse)").matches, SX = 7, SY = 4.3, SZ = 5.5, TOP = 9;               // pixels per metre: across, up the screen, height above the grass (the whole width of the pitch is always in the picture)
+  const mates = BL_CARDS.filter((c) => c !== card), short = (c) => c.name.split(" ").slice(-1)[0];
+  const [ra, rb] = BL_TEAMS[rival] || BL_TEAMS["Team Z"], rivalKit = rival === "PxG" ? Object.assign(blRivalLook(rival), { kit: rb, socks: rb, kit2: ra, shorts: ra }) : blRivalLook(rival);
+  const looks = [blLook(card), blLook(mates[0]), blLook(mates[1]), blLook(mates[2], true), rivalKit, rivalKit, rivalKit, blRivalLook(rival, true)];
+  const names = [short(card), short(mates[0]), short(mates[1]), short(mates[2]), rival, rival, rival, rival];
+  const crowd = blCrowdArt(), keys = {}, pad = { x: 0, y: 0, pass: false, shoot: false };
+  const cam = { x: 54, y: -11 }, inp = { mx: 0, my: 0, pass: false, shoot: false };
+  let raf = 0, last = 0, acc = 0, scale = 0, clock = 0, paused = false, done = false, stopped = false;
+  let banner = null, cheer = 0, shake = 0, netT = [9, 9], sparks = [], tip = "", lastHud = "";
+  const abort = new AbortController(), sig = { signal: abort.signal };
+
+  cv.setAttribute("aria-label", "Blue Lock rival battle: a four-a-side football match seen from above. Arrow keys or W A S D move your striker, SPACE shoots or tackles, SHIFT passes.");
+  $m("#blRound").textContent = `RIVAL BATTLE · FIRST TO ${BM.WIN}`;
+  $m("#blHelp").textContent = touch
+    ? "Hold SHOOT to load a shot and let go — run up or down as you let go to pick that corner. PASS goes to the team-mate you are running towards."
+    : "Run: arrow keys or W A S D. SPACE: hold to load a shot and let go — hold ↑ or ↓ as you let go to pick that corner. Without the ball SPACE is a sliding tackle (from the front or the side). SHIFT or E: pass to the team-mate you are running towards; without the ball it calls for a pass. P: pause.";
+  const padEl = document.createElement("div");
+  padEl.className = "bm-pad" + (touch ? "" : " hidden");
+  padEl.innerHTML = `<div class="bm-stick" id="bmStick" aria-label="Run"><i></i></div><div class="bm-btns"><button type="button" class="bm-btn" id="bmPass">PASS</button><button type="button" class="bm-btn bm-shoot" id="bmShoot">SHOOT</button></div>`;
+  cv.after(padEl);
+
+  function hud() {
+    const t = Math.ceil(m.time), txt = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`, key = [txt, m.score, m.flow, m.flowT > 0, m.ball.owner === 0].join("|");
+    if (key === lastHud) return;
+    lastHud = key;
+    $m("#blScore").textContent = `⏱ ${txt}`;
+    $m("#blBar").innerHTML = `<span>YOU</span><b>${m.score[0]}</b><span class="vs">VS</span><b>${m.score[1]}</b><span>${escapeHTML(rival)}</span>`;
+    $m("#blFlowWrap").innerHTML = m.flowT > 0 ? '<span class="bl-flow">FLOW STATE</span>' : m.flow > 0 ? `<small style="color:#94a3b8">flow ${m.flow}/3</small>` : "";
+    const has = m.ball.owner === 0;
+    padEl.querySelector("#bmShoot").textContent = has ? "SHOOT" : "TACKLE"; padEl.querySelector("#bmPass").textContent = has ? "PASS" : "CALL";
+  }
+  function say(text, col, sub, life = 1.5) { if (!(banner && banner.life > 1.2 && life <= 1.2)) banner = { text, col, sub: sub || "", t: 0, life }; }   // short words (life up to 1.2 s) are written small at the top; the big ones get the band across the middle
+  function events() {                      // what the core reports → sounds, banners and the line of text under the pitch
+    for (const e of m.ev) {
+      if (e.t === "whistle") Sound.play(1750, .16, "square", .03);
+      else if (e.t === "kick") Sound.play(150, .05, "square", .04);
+      else if (e.t === "shot") Sound.play(92, .12, "sine", .09);
+      else if (e.t === "lunge" || e.t === "tackle" || e.t === "steal") {
+        Sound.play(300, .05, "square", .04);
+        if (e.t === "steal") { tip = "You won the ball!"; log('<span class="bl-save">Tackle! You won the ball.</span>'); }
+        else if (e.t === "tackle" && e.on === 0) log('<span class="bl-miss">Tackled — you lost the ball. Pass before they close in, or run round them.</span>');
+      }
+      else if (e.t === "save") {
+        Sound.play(220, .1, "triangle", .06);
+        if (m.P[e.by].team === 1) { say(e.punch ? "PUNCHED!" : "SAVED!", "#fb7185", "", .9); if (e.on === 0) log(`<span class="bl-miss">${e.feet ? "The keeper dived at your feet." : e.punch ? "Pushed away — the ball is still in play!" : "Saved. Shoot from closer, or pick a corner with ↑ / ↓."}</span>`); }
+        else say("SAVE!", "#67e8f9", "", .9);
+      }
+      else if (e.t === "post") { Sound.play(880, .16, "triangle", .05); say("POST!", "#fde047", "", .9); shake = .5; }
+      else if (e.t === "out") say(e.name, "#e2e8f0", e.team === 0 ? "YOUR BALL" : rival.toUpperCase(), .9);
+      else if (e.t === "flow") { Sound.play(660, .1); setTimeout(() => Sound.play(990, .16), 100); say("FLOW STATE!", "#22d3ee", "FASTER · STEADIER · GOALS PAY x1.5", 1.6); log('<span class="bl-save">FLOW STATE: 20 seconds of your best football.</span>'); }
+      else if (e.t === "goal") {
+        netT[e.team ? 0 : 1] = 0; shake = 1;
+        const who = e.by >= 0 ? names[e.by] : "";
+        if (e.team === 0) {
+          Sound.win(); cheer = 1;
+          say("GOAL!", "#4ade80", e.by === 0 ? `${names[0].toUpperCase()}${e.flow ? " · FLOW x1.5" : ""}` : e.by > 0 ? `${who.toUpperCase()}${e.assist === 0 ? " · YOUR ASSIST" : ""}` : "OWN GOAL", 2.3);
+          log(`<span class="bl-goal">GOAL! ${e.by === 0 ? "You score" : e.by > 0 ? escapeHTML(who) + " scores" + (e.assist === 0 ? " from your pass" : "") : "An own goal"} — ${m.score[0]}–${m.score[1]}.</span>`);
+        } else {
+          Sound.play(180, .25, "sawtooth", .05);
+          say("GOAL...", "#fb7185", rival.toUpperCase(), 2.3);
+          log(`<span class="bl-miss">${escapeHTML(rival)} score — ${m.score[0]}–${m.score[1]}.</span>`);
+        }
+      }
+      else if (e.t === "full") { Sound.play(1750, .12, "square", .03); setTimeout(() => Sound.play(1750, .3, "square", .03), 180); }
+    }
+    m.ev.length = 0;
+  }
+  function finish() {
+    done = true;
+    const c = bmCoins(m), s = m.stats, total = c.earned + c.bonus;
+    $m("#blRound").textContent = "FULL TIME"; $m("#blHelp").textContent = ""; padEl.classList.add("hidden");
+    log(`<b>Full time:</b> ${m.score[0]}–${m.score[1]} — ${c.win ? "🏆 YOU WIN vs " + escapeHTML(rival) + " (+" + c.bonus + " bonus)" : c.draw ? "🤝 Draw (+" + c.bonus + ")" : "💀 " + escapeHTML(rival) + " win"} · your goals ${s.goals}, assists ${s.assists}, tackles won ${s.steals}.`);
+    recordScore("bluelock", total, `Match ${m.score[0]}-${m.score[1]} ${c.win ? "W" : c.draw ? "D" : "L"} vs ${rival} · ${s.goals}G as ${short(card)}`, () => gameBlueLock());
+  }
+
+  /* ----- drawing ----- */
+  const X = (x) => Math.round(x * SX - cam.x), Y = (y, z = 0) => Math.round(TOP + y * SY - cam.y - z * SZ);
+  function pitch() {
+    g.fillStyle = "#1c5a2b"; g.fillRect(0, TOP, 256, 151);                                   // the ground round the pitch
+    const y0 = Y(0), y1 = Y(BM.W);
+    for (let s = 0; s < BM.L / 4; s++) { g.fillStyle = s & 1 ? "#2f8f41" : "#287f39"; g.fillRect(X(s * 4), y0, 28, y1 - y0); }
+    // the crowd and the boards behind the far touchline
+    const top = y0 - 5, off = ((Math.round(cam.x) % 256) + 256) % 256;
+    // (rows 42-56 of the stands: people only, no banner - half a line of writing under the score bar looked like a fault; two spare rows so a jumping crowd leaves no gap)
+    for (let c = 0; c < 256; c += 8) {
+      const sx = (c + off) % 256, w = Math.min(8, 256 - sx), y = top - 12 - (cheer > .05 && settings.motion ? Math.round(Math.abs(Math.sin(clock * 11 + c * .7)) * cheer * 2) : 0);
+      g.drawImage(crowd, sx, 42, w, 14, c, y, w, 14);
+      if (w < 8) g.drawImage(crowd, 0, 42, 8 - w, 14, c + w, y, 8 - w, 14);                    // the stands go round: a strip that runs off the right end of the painting carries on at its left end
+    }
+    g.fillStyle = "#0d47a1"; g.fillRect(0, top, 256, 4); g.fillStyle = "#e8f1ff"; for (let x = -(off % 48); x < 256; x += 48) { g.fillRect(x + 6, top + 1, 9, 2); g.fillRect(x + 17, top + 1, 3, 2); }
+    g.fillStyle = "#e9f5e9";
+    const line = (xa, ya, xb, yb) => g.fillRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa) + 1, Math.abs(yb - ya) + 1);
+    line(X(0), y0, X(BM.L), y0); line(X(0), y1, X(BM.L), y1); line(X(0), y0, X(0), y1); line(X(BM.L), y0, X(BM.L), y1); line(X(BM.L / 2), y0, X(BM.L / 2), y1);
+    for (let a = 0; a < 40; a++) g.fillRect(X(BM.L / 2 + Math.cos(a / 40 * 6.2832) * 4.5), Y(BM.W / 2 + Math.sin(a / 40 * 6.2832) * 4.5), 1, 1);
+    g.fillRect(X(BM.L / 2) - 1, Y(BM.W / 2) - 1, 3, 2);
+    for (const [gx, d] of [[0, 1], [BM.L, -1]]) {                                             // the two areas
+      for (const [dep, half] of [[9.5, 9], [3.5, 5]]) { line(X(gx), Y(BM.W / 2 - half), X(gx + d * dep), Y(BM.W / 2 - half)); line(X(gx), Y(BM.W / 2 + half), X(gx + d * dep), Y(BM.W / 2 + half)); line(X(gx + d * dep), Y(BM.W / 2 - half), X(gx + d * dep), Y(BM.W / 2 + half)); }
+      g.fillRect(X(gx + d * 7), Y(BM.W / 2), 2, 1);
+    }
+  }
+  function goal(left, front) {              // front = false: the net and the far post (behind the players); true: the near post and the bar (in front of them)
+    const gx = X(left ? 0 : BM.L), d = left ? -1 : 1, ya = Y(BM.W / 2 - BM.GH), yb = Y(BM.W / 2 + BM.GH), h = Math.round(BM.BAR * SZ), dep = 11;
+    const t = netT[left ? 0 : 1], wob = t < 1.2 && settings.motion ? Math.round(Math.sin(t * 30) * Math.exp(-t * 4) * 3) : 0, x0 = Math.min(gx, gx + d * dep), bx = gx + d * dep + d * wob;
+    if (!front) {
+      g.fillStyle = "rgba(4,10,24,.35)"; g.fillRect(x0, ya, dep, yb - ya);                   // the shade under the net
+      g.fillStyle = "rgba(233,241,255,.5)";
+      for (let y = ya - h; y <= yb; y += 3) g.fillRect(x0 + (d * wob > 0 ? 0 : d * wob), y, dep + Math.abs(wob), 1);
+      for (let x = 0; x <= dep; x += 3) g.fillRect(gx + d * x + (x ? d * wob : 0), ya - h, 1, yb - ya + h);
+      g.fillStyle = "#f4f7ff"; g.fillRect(gx - 1, ya - h, 2, h + 1); g.fillRect(bx, ya - h, 1, h);
+    } else {
+      g.fillStyle = "#f4f7ff"; g.fillRect(gx - 1, yb - h, 2, h + 1); g.fillRect(gx - 1, ya - h, 2, yb - ya + 1); g.fillRect(bx, yb - h, 1, h);
+    }
+  }
+  function draw() {
+    const b = m.ball, me = m.P[0];
+    g.save();
+    if (shake > 0 && settings.motion) g.translate(Math.round((Math.random() - .5) * shake * 4), Math.round((Math.random() - .5) * shake * 4));
+    pitch(); goal(true, false); goal(false, false);
+    g.fillStyle = "rgba(0,0,0,.28)";
+    for (const p of m.P) g.fillRect(X(p.x) - 3, Y(p.y), 7, 2);
+    g.fillRect(X(b.x) - 1, Y(b.y), 3, 1);
+    if (m.phase === "play" || m.phase === "intro") {                                          // the ring under your own player, and brackets under the team-mate a pass would go to
+      g.fillStyle = card.color; const rx = X(me.x), ry = Y(me.y);
+      for (let a = 0; a < 16; a++) g.fillRect(rx + Math.round(Math.cos(a / 16 * 6.2832) * 6), ry + Math.round(Math.sin(a / 16 * 6.2832) * 3), 1, 1);
+      const q = b.owner === 0 ? bmPassTarget(m, inp) : null;
+      if (q) { g.fillStyle = "#fff"; const qx = X(q.x), qy = Y(q.y); for (const [ox, oy] of [[-6, -2], [5, -2], [-6, 2], [5, 2]]) g.fillRect(qx + ox, qy + oy, 2, 1); }
+    }
+    const list = m.P.map((p) => ({ y: p.y, p })).concat([{ y: b.y + .01, b: true }]).sort((a, c) => a.y - c.y);
+    for (const it of list) {
+      if (it.b) {
+        const bx = X(b.x), by = Y(b.y, b.z + .2);
+        g.fillStyle = "#0a0f1e"; g.fillRect(bx - 2, by - 1, 5, 3); g.fillRect(bx - 1, by - 2, 3, 5);
+        g.fillStyle = m.flowT > 0 && b.last === 0 ? "#a5f3fc" : "#f7f9ff"; g.fillRect(bx - 1, by - 1, 3, 3);
+        g.fillStyle = "#1b2440"; g.fillRect(bx + Math.round(Math.cos(b.spin)), by + Math.round(Math.sin(b.spin)), 1, 1);
+        continue;
+      }
+      const p = it.p, v = Math.hypot(p.vx, p.vy), flat = p.lunge > 0 || p.down > 0 || (p.role === "gk" && p.dive > 0 && v > 2.5);
+      const face = Math.abs(p.fx) > Math.abs(p.fy) * 1.2 ? (p.fx > 0 ? 0 : 2) : p.fy > 0 ? 1 : 3;
+      const happy = m.phase === "goal" && (m.kick === 1) === (p.team === 0), sad = m.phase === "goal" && !happy;
+      bmFigure(g, X(p.x), Y(p.y) - (happy && settings.motion ? Math.round(Math.abs(Math.sin(clock * 9 + p.i)) * 2) : 0), looks[p.i], {
+        face: m.phase === "full" || happy ? 1 : face, step: v > .7 && !sad ? Math.floor(p.run * 1.6) % 4 : -1,
+        pose: flat ? "flat" : happy ? "cheer" : p.kickT > .1 ? "kick" : "", s: (v > .5 ? p.vx : p.fx) >= 0 ? 1 : -1 });
+    }
+    goal(true, true); goal(false, true);
+    // above your player: the arrow, and the power bar while a shot is loading
+    const ax = X(me.x), ay = Y(me.y) - 17 - (settings.motion ? Math.round(Math.abs(Math.sin(clock * 5))) : 0);
+    g.fillStyle = "#0a0f1e"; g.fillRect(ax - 3, ay - 1, 7, 3); g.fillRect(ax - 2, ay + 1, 5, 2); g.fillRect(ax - 1, ay + 2, 3, 2);
+    g.fillStyle = m.flowT > 0 ? "#22d3ee" : card.color; g.fillRect(ax - 2, ay, 5, 1); g.fillRect(ax - 1, ay + 1, 3, 1); g.fillRect(ax, ay + 2, 1, 1);
+    if (m.charging) {
+      const w = 22, px = Math.max(2, Math.min(256 - w - 2, ax - w / 2)), py = ay - 6, k = m.charge / 1.2;
+      g.fillStyle = "#0a0f1e"; g.fillRect(px - 1, py - 1, w + 2, 5);
+      g.fillStyle = "#334155"; g.fillRect(px, py, w, 3);
+      g.fillStyle = "#14532d"; g.fillRect(px + Math.round(w * .5 / 1.2), py, Math.round(w * .5 / 1.2), 3);                 // the good part of the bar
+      g.fillStyle = m.charge > 1 ? "#fb7185" : m.charge >= .5 ? "#4ade80" : "#fde047"; g.fillRect(px, py, Math.round(w * k), 3);
+    }
+    for (const [x, y, col] of [[me.x, me.y, card.color], [b.x, b.y, "#fff"]]) {              // arrows at the edge for whatever is out of the picture
+      const sx = X(x), sy = Math.max(TOP + 6, Math.min(154, Y(y) - 6));
+      if (sx < 1 || sx > 254) {                                                              // a small triangle whose point shows the way: ◀ at the left edge, ▶ at the right
+        const left = sx < 1, ex = left ? 2 : 250;
+        g.fillStyle = "#0a0f1e"; g.fillRect(ex - 1, sy - 5, 6, 11);
+        g.fillStyle = col; for (let i = 0; i < 4; i++) g.fillRect(left ? ex + 3 - i : ex + i, sy - 4 + i, 1, 9 - i * 2);
+      }
+    }
+    for (const q of sparks) { g.fillStyle = q.col; g.fillRect(q.x, q.y, 2, 2); }
+    g.restore();
+    // the bar along the top: clock, score, Flow
+    g.fillStyle = "#04070f"; g.fillRect(0, 0, 256, TOP);
+    const t = Math.ceil(m.time);
+    blText(g, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`, 3, 2, 1, m.time < 20 ? "#fb7185" : "#bfdbfe");
+    blText(g, `YOU ${m.score[0]}-${m.score[1]} ${rival.replace(/^The /, "")}`, "c128", 2, 1, "#fff");
+    for (let i = 0; i < 3; i++) { g.fillStyle = m.flowT > 0 ? "#22d3ee" : i < m.flow ? "#fbbf24" : "#27324f"; g.fillRect(232 + i * 7, 2, 5, 5); }
+    blText(g, "FLOW", 213, 2, 1, m.flowT > 0 ? "#22d3ee" : "#7384ad");
+    if (m.phase === "intro" && !banner) { g.fillStyle = "rgba(4,7,18,.55)"; g.fillRect(0, 58, 256, 30); blText(g, "KICK OFF", "c128", 62, 3, "#fff", "#0a0f1e"); blText(g, m.kick === 0 && m.score[0] + m.score[1] === 0 ? `FIRST TO ${BM.WIN} GOALS WINS` : `${m.score[0]} - ${m.score[1]}`, "c128", 80, 1, "#bfdbfe"); }
+    if (banner && banner.life <= 1.2) blText(g, banner.sub ? `${banner.text} - ${banner.sub}` : banner.text, "c128", 24, 2, banner.col, "#0a0f1e");
+    else if (banner) {
+      const k = banner.text.length > 7 ? 3 : 4, pop = settings.motion ? Math.round(Math.max(0, 1 - banner.t * 5) * 5) : 0, h = 5 * k + (banner.sub ? 14 : 6);
+      g.fillStyle = "rgba(4,7,18,.6)"; g.fillRect(0, 62 - pop, 256, h);
+      blText(g, banner.text, "c128", 65 - pop, k, banner.col, "#0a0f1e");
+      if (banner.sub) blText(g, banner.sub, "c128", 65 - pop + 5 * k + 3, 1, "#e2e8f0");
+    }
+    if (m.phase === "full") {
+      const c = bmCoins(m);
+      g.fillStyle = "rgba(4,7,18,.6)"; g.fillRect(0, TOP, 256, 151);
+      if (!done) {                                                 // the big letters stay until the result card comes up over the pitch
+        blText(g, "FULL TIME", "c128", 30, 4, "#fff", "#0a0f1e"); blText(g, `${m.score[0]} - ${m.score[1]}`, "c128", 60, 5, c.win ? "#4ade80" : c.draw ? "#fde047" : "#fb7185", "#0a0f1e");
+        blText(g, c.win ? "YOU WIN!" : c.draw ? "DRAW" : `${rival} WIN`, "c128", 96, 2, "#e2e8f0", "#0a0f1e");
+      }
+    }
+    if (paused) { g.fillStyle = "rgba(4,7,18,.6)"; g.fillRect(0, TOP, 256, 151); blText(g, "PAUSED", "c128", 66, 4, "#fff", "#0a0f1e"); blText(g, "PRESS P TO GO ON", "c128", 92, 1, "#bfdbfe"); }
+    screen.imageSmoothingEnabled = false; screen.drawImage(sheet, 0, 0, cv.width, cv.height);
+  }
+  function frame(now) {
+    if (stopped || currentGame !== "bluelock" || !cv.isConnected) return;
+    raf = requestAnimationFrame(frame);
+    const dt = last ? Math.min(.1, (now - last) / 1000) : 0; last = now;
+    const k = Math.max(1, Math.min(6, Math.ceil(cv.clientWidth * (window.devicePixelRatio || 1) / 256)));     // whole-number zoom keeps every pixel square
+    if (k !== scale) { scale = k; cv.width = 256 * k; cv.height = 160 * k; }
+    if (!paused) {
+      inp.mx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0) + pad.x;
+      inp.my = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0) + pad.y;
+      inp.shoot = !!(keys.Space || keys.KeyJ || pad.shoot); inp.pass = !!(keys.ShiftLeft || keys.ShiftRight || keys.KeyE || keys.KeyK || pad.pass);
+      for (acc += dt; acc >= BM.DT; acc -= BM.DT) { bmStep(m, inp, BM.DT); if (m.ev.length) events(); }      // the match runs in small equal steps, however fast the screen is
+      clock += dt; cheer = Math.max(0, cheer - dt * .4); shake = Math.max(0, shake - dt * 3); netT[0] += dt; netT[1] += dt;
+      if (banner && (banner.t += dt) > banner.life) banner = null;
+      for (const q of sparks) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 60 * dt; q.life -= dt; }
+      sparks = sparks.filter((q) => q.life > 0);
+      if (cheer > .5 && settings.motion && sparks.length < 60) sparks.push({ x: Math.random() * 256, y: 10, vx: (Math.random() - .5) * 20, vy: 20 + Math.random() * 30, life: 2.5, col: ["#fde047", "#22d3ee", "#fb7185", "#4ade80"][rand(0, 3)] });
+      // the camera keeps the ball in the picture and leans towards your player
+      const b = m.ball, me = m.P[0], fx = b.x + Math.max(-9, Math.min(9, (me.x - b.x) / 2)), tx = Math.max(-16, Math.min(BM.L * SX + 16 - 256, fx * SX - 128));
+      cam.x += (tx - cam.x) * (settings.motion ? Math.min(1, dt * 5) : 1);
+      if (m.phase === "full" && !done && m.pt > 1.4) finish();
+      hud();
+    }
+    if (window.__sgBlWatch) window.__sgBlWatch({ mode: "match", phase: m.phase, score: m.score.slice(), time: m.time, charge: m.charge, flow: m.flow, owner: m.ball.owner, m, paused, camX: cam.x });     // the test scripts follow (and steer) the match through this
+    draw();
+  }
+
+  /* ----- controls ----- */
+  const CODES = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS", "Space", "KeyJ", "KeyK", "KeyE", "ShiftLeft", "ShiftRight"];
+  window.addEventListener("keydown", (e) => {
+    if (currentGame !== "bluelock" || done || e.target.closest?.("input,textarea,select")) return;
+    if (e.code === "KeyP" && !e.repeat) { paused = !paused; last = 0; return; }
+    if (CODES.includes(e.code)) { e.preventDefault(); keys[e.code] = true; }
+  }, sig);
+  window.addEventListener("keyup", (e) => { if (CODES.includes(e.code)) keys[e.code] = false; }, sig);
+  window.addEventListener("blur", () => { for (const k of Object.keys(keys)) keys[k] = false; }, sig);          // keys do not stay "held" when the window loses the keyboard
+  document.addEventListener("visibilitychange", () => { last = 0; for (const k of Object.keys(keys)) keys[k] = false; }, sig);
+  const stick = padEl.querySelector("#bmStick"), knob = stick.firstElementChild;
+  const steer = (e) => {
+    const r = stick.getBoundingClientRect(), R = r.width / 2, dx = (e.clientX - r.left - R) / (R * .62), dy = (e.clientY - r.top - R) / (R * .62), l = Math.hypot(dx, dy);
+    pad.x = l > 1 ? dx / l : dx; pad.y = l > 1 ? dy / l : dy;
+    if (l < .18) pad.x = pad.y = 0;
+    knob.style.transform = `translate(${pad.x * R * .62}px,${pad.y * R * .62}px)`;
+  };
+  let stickId = null;
+  stick.addEventListener("pointerdown", (e) => { e.preventDefault(); stickId = e.pointerId; try { stick.setPointerCapture(e.pointerId); } catch {} steer(e); }, sig);
+  stick.addEventListener("pointermove", (e) => { if (e.pointerId === stickId) steer(e); }, sig);
+  for (const ev of ["pointerup", "pointercancel"]) stick.addEventListener(ev, (e) => { if (e.pointerId !== stickId) return; stickId = null; pad.x = pad.y = 0; knob.style.transform = ""; }, sig);
+  for (const [id, key] of [["#bmShoot", "shoot"], ["#bmPass", "pass"]]) {
+    const btn = padEl.querySelector(id);
+    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch {} pad[key] = true; btn.classList.add("on"); }, sig);
+    for (const ev of ["pointerup", "pointercancel"]) btn.addEventListener(ev, () => { pad[key] = false; btn.classList.remove("on"); }, sig);
+    btn.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
+  }
+  log(`${escapeHTML(card.name)} leads Blue Lock against ${escapeHTML(rival)}. First to ${BM.WIN} goals — or whoever leads after ${Math.floor(BM.TIME / 60)}:${String(BM.TIME % 60).padStart(2, "0")}. ${BM_TRAIT[card.id] || ""}`);
+  hud(); raf = requestAnimationFrame(frame);
+  return () => { stopped = true; cancelAnimationFrame(raf); abort.abort(); padEl.remove(); };
 }
 
 /* ---------- Cipher Hunt ---------- */
@@ -3999,7 +5498,7 @@ function gameGeometry() {
     ctx.restore();
   }
   function drawPlayer(camX) {
-    const x = p.x - camX + B / 2, y = GY - p.y - B / 2;
+    const x = p.x + subX - camX + B / 2, y = GY - p.y - B / 2;
     if (p.inv > 0 && Math.floor(clock * 20) % 2) ctx.globalAlpha = .45;
     if (p.mode === 1) {
       ctx.save(); ctx.translate(x, y); ctx.rotate(-Math.atan2(p.vy, GD.SPEED[p.sp]) * .7);
@@ -4012,9 +5511,13 @@ function gameGeometry() {
     if (p.shield) { ctx.strokeStyle = "rgba(125,211,252,.7)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 24 + Math.sin(clock * 5) * 1.5, 0, 6.283); ctx.stroke(); }
     ctx.globalAlpha = 1;
   }
+  let subX = 0;                              // v11: how far the level has moved on since the last physics step (see draw)
   function draw() {
-    const camX = p.x - PX, hue = (def().hue + (p.x / L.endX) * 70) % 360;
     const live = state === "play" && !paused;
+    // v11: the level is drawn for the exact moment of the frame, not for the last physics step: no stutter on 90, 144 or 165 Hz screens
+    subX = live ? GD.SPEED[p.sp] * acc : 0;
+    const camX = p.x + subX - PX, hue = (def().hue + (p.x / L.endX) * 70) % 360;
+    if (window.__sgDashWatch) window.__sgDashWatch({ state, camX, speed: GD.SPEED[p.sp] });                                    // the test scripts read where the level was drawn
     const beat = live && settings.motion ? Math.exp(-((p.n * GD.DT * GD_BPM / 60) % 1) * 5) : 0;
     const edge = `hsl(${hue},100%,${74 + beat * 14}%)`;
     ctx.save();
@@ -4212,25 +5715,32 @@ function game2048() {
     return i;
   }
   function reset() { hideRoundCard(); grid = Array(16).fill(0); score = 0; done = false; addTile(); addTile(); draw(); result.textContent = ""; }
-  function draw(fresh = -1, merged = []) {          // v10: only the new tile pops in and only merged tiles bump (before, every tile re-animated on every move)
+  function draw(fresh = -1, merged = [], from = null) {   // v10: only the new tile pops in and only merged tiles bump. v11: and every tile that moved glides there (see below)
     board.innerHTML = grid.map((v, i) => `<div class="m2-cell${i === fresh ? " m2-new" : merged.includes(i) ? " m2-merge" : ""}" style="${v ? `background:${COLORS[v] || "#4ade80"};color:${v <= 4 ? "#dfe6ff" : "#fff"};font-size:${v >= 1024 ? "15px" : v >= 128 ? "17px" : "20px"}` : ""}">${v || ""}</div>`).join("");
     status.innerHTML = `Score: <b>${score}</b> · Biggest tile: <b>${Math.max(...grid)}</b> · Join tiles to reach <b>2048</b>!`;
+    if (!from || settings.motion === false || !board.children[0].animate) return;
+    const cells = board.children, stepX = cells[1].offsetLeft - cells[0].offsetLeft, stepY = cells[4].offsetTop - cells[0].offsetTop;
+    for (let i = 0; i < 16; i++) {
+      const s = from[i];
+      if (s < 0 || s === i || !grid[i]) continue;
+      cells[i].animate([{ transform: `translate(${((s % 4) - (i % 4)) * stepX}px,${(Math.floor(s / 4) - Math.floor(i / 4)) * stepY}px)` }, { transform: "none" }], { duration: 110, easing: "ease-out" });
+    }
   }
   // One pure function does the sliding for every direction. Position 0 of each line is the wall the tiles slide towards.
   // v10 fix: "down" used to read its lines from the top, so pressing Down pushed the tiles UP.
   function slide(dir, src) {
     const at = (r, c) => dir === "left" ? r * 4 + c : dir === "right" ? r * 4 + 3 - c : dir === "up" ? c * 4 + r : (3 - c) * 4 + r;
-    const out = Array(16).fill(0), merged = []; let gained = 0;
+    const out = Array(16).fill(0), merged = [], from = Array(16).fill(-1); let gained = 0;       // from[i]: the cell the tile now at i came from
     for (let r = 0; r < 4; r++) {
-      const vals = [], line = [];
-      for (let c = 0; c < 4; c++) { const v = src[at(r, c)]; if (v) vals.push(v); }
+      const vals = [], cells = [], line = [], came = [];
+      for (let c = 0; c < 4; c++) { const v = src[at(r, c)]; if (v) { vals.push(v); cells.push(at(r, c)); } }
       for (let i = 0; i < vals.length; i++) {
-        if (vals[i] === vals[i + 1]) { gained += vals[i] * 2; merged.push(at(r, line.length)); line.push(vals[i] * 2); i++; }
-        else line.push(vals[i]);
+        if (vals[i] === vals[i + 1]) { gained += vals[i] * 2; merged.push(at(r, line.length)); line.push(vals[i] * 2); came.push(cells[i + 1]); i++; }      // of the two that join, the one with the longer way is shown travelling
+        else { line.push(vals[i]); came.push(cells[i]); }
       }
-      line.forEach((v, c) => (out[at(r, c)] = v));
+      line.forEach((v, c) => { out[at(r, c)] = v; from[at(r, c)] = came[c]; });
     }
-    return { out, gained, merged };
+    return { out, gained, merged, from };
   }
   function move(dir) {
     if (done) return;
@@ -4238,7 +5748,7 @@ function game2048() {
     if (res.out.join(",") === grid.join(",")) return;
     grid = res.out; score += res.gained;
     if (res.gained) Sound.play(520 + Math.log2(res.gained) * 25, .06);
-    draw(addTile(), res.merged);
+    draw(addTile(), res.merged, res.from);
     if (grid.includes(2048)) { done = true; result.textContent = `🏆 2048 REACHED! +${score} SI base`; Sound.win(); recordScore("merge2048", score, "Made 2048!", reset); return; }
     if (!["left", "right", "up", "down"].some(d => slide(d, grid).out.join(",") !== grid.join(","))) {
       done = true; Sound.lose();
@@ -4303,16 +5813,20 @@ function gameFlappy() {
     if (bird.y + 12 > H - 8 || bird.y - 12 < 0) die();
   }
   function draw() {
+    // v11: the picture is drawn for the exact moment of the frame, not for the last physics step. Without this the gates
+    // stutter on screens that do not run at 60 or 120 pictures a second (90 Hz phones, 144 Hz monitors).
+    const sub = state === "play" ? acc : 0, ex = SPEED * sub, scroll2 = scroll + ex, birdY = bird.y + bird.vy * sub;
     const sky = ctx.createLinearGradient(0, 0, 0, H);
     sky.addColorStop(0, "#070d24"); sky.addColorStop(1, "#16245a");
     ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
     for (const [x, y, s] of stars) { ctx.fillStyle = `rgba(255,255,255,${.35 + .3 * Math.sin(clock * 2 + x)})`; ctx.fillRect(x, y, s, s); }
     for (const [par, base, col] of [[.15, 150, "#101c48"], [.35, 96, "#0c153a"]]) {               // two layers of far-off towers drift by
       ctx.fillStyle = col;
-      const off = (scroll * par) % 60;
-      for (let i = -1; i < 8; i++) { const k = Math.floor(scroll * par / 60) + i, h = base * (.45 + (((k * 7919) % 7) + 7) % 7 / 11); ctx.fillRect(i * 60 - off, H - 8 - h, 44, h); }
+      const off = (scroll2 * par) % 60;
+      for (let i = -1; i < 8; i++) { const k = Math.floor(scroll2 * par / 60) + i, h = base * (.45 + (((k * 7919) % 7) + 7) % 7 / 11); ctx.fillRect(i * 60 - off, H - 8 - h, 44, h); }
     }
-    for (const p of pipes) {
+    for (const gate of pipes) {
+      const p = { x: gate.x - ex, gy: gate.gy };
       const body = ctx.createLinearGradient(p.x, 0, p.x + PIPE_W, 0);
       body.addColorStop(0, "#1e3a8a"); body.addColorStop(.45, "#2f6bf0"); body.addColorStop(1, "#1d3fae");
       ctx.fillStyle = body;
@@ -4323,9 +5837,9 @@ function gameFlappy() {
     }
     ctx.fillStyle = "#0b1230"; ctx.fillRect(0, H - 8, W, 8);
     ctx.fillStyle = "#22d3ee"; ctx.fillRect(0, H - 8, W, 1);
-    ctx.fillStyle = "#1c2a63"; for (let x = -(scroll % 24); x < W; x += 24) ctx.fillRect(x, H - 5, 12, 2);
+    ctx.fillStyle = "#1c2a63"; for (let x = -(scroll2 % 24); x < W; x += 24) ctx.fillRect(x, H - 5, 12, 2);
     // the bird: it tilts with its speed and its wing beats
-    ctx.save(); ctx.translate(bird.x, bird.y); ctx.rotate(Math.max(-.5, Math.min(1.2, bird.vy / 520)));
+    ctx.save(); ctx.translate(bird.x, birdY); ctx.rotate(Math.max(-.5, Math.min(1.2, bird.vy / 520)));
     ctx.shadowBlur = 14; ctx.shadowColor = "#fbbf24"; ctx.fillStyle = "#fbbf24";
     ctx.beginPath(); ctx.arc(0, 0, 12, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
     ctx.fillStyle = "#fde68a"; ctx.beginPath(); ctx.arc(-1, 4, 7, .2, 2.9); ctx.fill();
@@ -4342,6 +5856,7 @@ function gameFlappy() {
       ctx.fillStyle = "#a5b4fc"; ctx.font = "14px Segoe UI,Arial"; ctx.fillText("Press FLY or tap to begin", W / 2, H / 2 - 32);
     }
     if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * 2})`; ctx.fillRect(0, 0, W, H); }
+    if (window.__sgFlapWatch) window.__sgFlapWatch({ state, gate: pipes.length ? pipes[0].x - ex : null, bird: birdY });      // the test scripts read where things were drawn
   }
   function frame(now) {
     if (currentGame !== "flappy" || !cv.isConnected) return;
@@ -4378,7 +5893,7 @@ function gameMole() {
   const holes = $$("#moGrid .mole-hole"), status = $("#moStatus"), result = $("#moResult");
   const head = () => { status.textContent = `Time: ${time}s · Score: ${score}${combo >= 2 ? ` · ${combo} in a row` : ""}`; };
   function paint(i, emoji, kind) {
-    holes[i].textContent = emoji || "";
+    holes[i].innerHTML = emoji ? `<span class="mole-pop">${emoji}</span>` : "";      // v11: the mole rises out of its hole (the span carries the little animation)
     holes[i].classList.toggle("up", !!emoji);
     holes[i].classList.toggle("bomb", kind === "bomb");
     holes[i].classList.toggle("gold", kind === "gold");
@@ -4437,6 +5952,50 @@ function gameMole() {
   gameCleanup = () => { running = false; clearInterval(tickT); clearTimeout(spawnT); };
 }
 
+/* ---------- Online check (v11) ----------
+   The site tests its own online parts and says in plain words which one is missing and where to switch it on.
+   Anyone can run it (Settings → Online features). It shows nothing private. */
+async function onlineCheck() {
+  const out = $("#onlineCheckOut"), btn = $("#onlineCheckBtn"), rows = [];
+  const add = (ok, title, fix) => {
+    rows.push({ ok, title, fix: ok ? "" : fix });
+    out.innerHTML = rows.map((r) => `<div class="check-row ${r.ok ? "ok" : "bad"}"><span class="check-mark" aria-hidden="true">${r.ok ? "✓" : "✗"}</span><div><strong>${escapeHTML(r.title)}</strong>${r.fix ? `<span>${escapeHTML(r.fix)}</span>` : ""}</div></div>`).join("");
+    return ok;
+  };
+  btn.disabled = true; out.innerHTML = '<div class="empty-state">Checking…</div>';
+  try {
+    if (!sb) return add(false, libMissing ? "The online library did not load" : "There is no server address and key in app.js",
+      libMissing ? (BOXED ? "A preview window has no internet. Open the site in your own browser." : "You look offline. Reconnect and reload the page.")
+                 : "Site owner: paste your project's address and anon key into the first lines of app.js.");
+    const host = SUPABASE_URL.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    const set = await authSettings(true);
+    if (set?.failed === "net") return add(false, "The online server does not answer",
+      `${host} cannot be reached. If your own internet works, the project is asleep or gone. Site owner: open supabase.com/dashboard. A free project is paused after about a week without visitors: press “Resume project”. If the project was deleted, make a new one and put its address and key into the first lines of app.js.`);
+    if (set?.failed) return add(false, "The server refused the key in app.js",
+      `It answered with error ${set.failed}. Site owner: copy the “anon” (public) key again from Supabase → Project Settings → API Keys into line 6 of app.js.`);
+    add(true, "The online server answers");
+    add(!!set?.external?.email, set?.external?.email ? "Email sign-in is switched on" : "Email sign-in is switched off", "Site owner: Supabase → Authentication → Sign In / Providers → Email.");
+    add(!!set?.external?.google, set?.external?.google ? "Google sign-in is switched on" : "Google sign-in is switched off",
+      "Site owner: Supabase → Authentication → Sign In / Providers → Google. Switch it on and paste the Client ID and Client Secret from Google Cloud. Then set Authentication → URL Configuration → Site URL to this site's address.");
+    for (const [table, what] of [["scores", "The leaderboard table"], ["saves", "The cloud-save table"], ["rooms", "The multiplayer server list"]]) {
+      let error = null;
+      try { ({ error } = await sb.from(table).select("*").limit(1)); } catch (e) { error = e; }
+      const there = !error || error.code === "42501" || /permission denied/i.test(error.message || "");   // "not for guests" still means the table is there
+      add(there, what + (there ? " is ready" : " is missing"), "Site owner: run supabase-setup.sql (Supabase → SQL Editor → paste the whole file → Run). It is safe to run again.");
+    }
+    const live = await new Promise((done) => {
+      const ch = sb.channel("sg-check-" + rand(100000, 999999));
+      const t = setTimeout(() => { sb.removeChannel(ch); done(false); }, 8000);
+      ch.subscribe((s) => { if (s === "SUBSCRIBED") { clearTimeout(t); sb.removeChannel(ch); done(true); } });
+    });
+    add(live, live ? "The live connection for multiplayer works" : "The live connection for multiplayer did not open", "No live connection within 8 seconds. Try again. If it stays like this, the project's Realtime service is off or the network blocks WebSockets.");
+    if (sessionUser) add(cloud.state !== "error", cloud.state === "error" ? "Your progress is not reaching your account" : `Signed in as ${sessionUser.name}, and progress is saved to the account`, cloud.why + ".");
+    else add(true, "You are not signed in — sign in to keep your progress in an account");
+  } catch (e) { add(false, "The check itself failed", String(e?.message || e)); }
+  finally { btn.disabled = false; }
+}
+ $("#onlineCheckBtn").addEventListener("click", onlineCheck);
+
 /* ---------- Account UI & init ---------- */
 function updateAccountUI() {
   const u = activeUser();
@@ -4445,7 +6004,9 @@ function updateAccountUI() {
   renderAll(); // v9: was renderProfile() + renderLeaderboard() only, which left the previous profile's coins in the top bar
   $("#accountStatus").textContent = u ? `Signed in as ${u.name}.` : "You are playing as a guest.";
   $("#accountProvider").textContent = u?.provider === "google" ? "Google account" : u?.provider === "email" ? "Email account" : u ? "Local demo" : "Not signed in";
-  $("#authNote").textContent = sb ? "Real accounts via Supabase — Google, email & multiplayer servers. Staff? Type /admin."
+  cloudPaint();
+  $("#authIntro").textContent = sb ? "Sign in and your SI Coins, passes and scores are kept in your account, on every device you use." : "Your SI Coins, passes and scores are saved per account on this device.";
+  $("#authNote").textContent = sb ? "Real accounts — Google or email. Your progress follows you to any device. Staff? Type /admin."
     : libMissing ? (BOXED ? "Preview window: this starts a demo session that lasts until you close the window. Real accounts need the site opened in your own browser. Staff? Type /admin."
                           : "You look offline, so this starts a demo session on this device only. Real accounts need the internet. Staff? Type /admin.")
     : "Demo mode: paste your Supabase keys in app.js to enable accounts & multiplayer. Staff? Type /admin.";
