@@ -1,0 +1,146 @@
+# Solli-Games: keeps the online server (the Supabase project) awake, and tells you when it is down.
+#
+# WHERE THIS FILE GOES ON GITHUB:   .github/workflows/keep-awake.yml
+#   Press "Add file", then "Create new file", and type the name exactly like that, with the dot at the
+#   start and both slashes. GitHub makes the two folders while you type the slashes.
+#
+# WHAT IT DOES
+#   Four times a day GitHub runs the small script below. It reads the server address and the public key
+#   from lines 5 and 6 of app.js in this repository, then asks the database three small questions (the
+#   ones the website asks for the leaderboard and the server list). Supabase pauses a free project whose
+#   database got too few requests in a week. These requests are that activity.
+#
+# WHAT IT CANNOT DO
+#   - It cannot wake a project that is already paused. The run then fails (a red X in the Actions tab)
+#     and the page of that run says what to press in Supabase.
+#   - GitHub switches a timed job off after 60 days in which nothing in the repository changed.
+#     Changing any file starts the 60 days again. If it was switched off, press Actions, then
+#     "Keep the online server awake", then "Enable workflow".
+#
+# TRY IT: Actions, then "Keep the online server awake", then "Run workflow". A green tick means it worked.
+#   The project must be running and supabase-setup.sql must have been run in it. Otherwise the run is red
+#   and its page says which of the two is missing.
+#
+# Nothing secret is used here. The key in app.js is the public one that every visitor's browser gets.
+# If you ever change the address or the key in app.js, this job follows by itself.
+
+name: Keep the online server awake
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'      # at 00:23, 06:23, 12:23 and 18:23 (UTC), every day
+  workflow_dispatch:            # this line adds the "Run workflow" button
+
+permissions:
+  contents: read                # the job may read this repository and nothing more
+
+jobs:
+  ask:
+    name: Ask the database
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the database three small questions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          page="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          work="$(mktemp -d)"
+          again='Then run this job again: Actions, Keep the online server awake, Run workflow.'
+
+          fail() {      # fail "what is wrong" "what to do": a red run, with both texts on the page of the run
+            printf '::error title=%s::%s\n' "$1" "$2"
+            printf '### ❌ %s\n\n%s\n' "$1" "$2" >> "$page"
+            exit 1
+          }
+
+          # 1. The address and the key, from app.js as it is in this repository.
+          #    (No API version is named in the request on purpose: a named version stops working when GitHub retires it.)
+          auth=()
+          if [ -n "${GH_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GH_TOKEN"); fi
+          status="$(curl -sS -L --max-time 60 --retry 3 --retry-delay 5 -o "$work/app.js" -w '%{http_code}' \
+            -H 'Accept: application/vnd.github.raw+json' "${auth[@]}" \
+            "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/contents/app.js?ref=$GITHUB_SHA")" || status="no answer"
+          if [ "$status" != "200" ]; then
+            fail "app.js could not be read" "This job takes the server address from app.js in the top folder of this repository. GitHub answered with $status when asked for that file. Check that app.js is there. $again"
+          fi
+          pick() { LC_ALL=C sed -n "/^[[:space:]]*const $1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/{s//\1/p;q}" "$work/app.js"; }
+          url="$(pick SUPABASE_URL)"
+          key="$(pick SUPABASE_ANON_KEY)"
+          url="${url,,}"
+          while [[ "$url" == */ ]]; do url="${url%/}"; done
+          address='^https://[a-z0-9-]+\.supabase\.co$'
+          letters='^[A-Za-z0-9._-]{31,}$'
+          if ! [[ "$url" =~ $address ]]; then
+            fail "There is no server address in app.js" "Line 5 of app.js should hold the address of your Supabase project, like https://abcdefgh.supabase.co with nothing after the .co part. Without it the site runs in demo mode and there is nothing to keep awake."
+          fi
+          if ! [[ "$key" =~ $letters ]]; then
+            fail "There is no key in app.js" "Line 6 of app.js should hold the public key of your Supabase project, between the quotation marks. Find it in Supabase under Project Settings, API Keys. It is the Publishable key and starts with sb_publishable_ (on an older project, the anon key)."
+          fi
+          host="${url#https://}"
+
+          # A secret key must never be in app.js. This job does not send one anywhere.
+          inside=""
+          if [[ "$key" == eyJ*.*.* ]]; then
+            part="$(printf '%s' "$key" | cut -d. -f2 | tr '_-' '/+')"
+            while [ $(( ${#part} % 4 )) -ne 0 ]; do part="$part="; done
+            inside="$(printf '%s' "$part" | base64 -d 2>/dev/null | tr -d '\r\n\0')" || inside=""
+          fi
+          if [[ "$key" == sb_secret_* || "$inside" == *service_role* ]]; then
+            fail "A SECRET key is in app.js" "Line 6 of app.js holds a secret key (sb_secret_ or service_role). Everybody can read app.js, and that key opens the whole database. Do this now. In Supabase open Project Settings, API Keys, and delete or replace that secret key. Then put the Publishable key (it starts with sb_publishable_) into line 6 of app.js."
+          fi
+
+          # 2. Three small questions to the database. Each gets up to three tries, 20 seconds apart.
+          ask() {       # ask "what it is" "/path": comes back true when the database answered with a list
+            local try
+            for try in 1 2 3; do
+              problem=0
+              : > "$work/answer"
+              : > "$work/curl-said"
+              status="$(curl -sS --max-time 30 -o "$work/answer" -w '%{http_code}' \
+                -H "apikey: $key" -H "Authorization: Bearer $key" -H 'Accept: application/json' \
+                "$url$2" 2> "$work/curl-said")" || problem=$?
+              if [ "$problem" -eq 0 ] && [ "$status" = "200" ] && [ "$(head -c 1 "$work/answer")" = "[" ]; then
+                printf 'fine     %s\n' "$1"
+                return 0
+              fi
+              # another try is only worth it when nothing came back, or when the server is busy or starting
+              case "$problem:$status" in 0:5??|0:408|0:429) ;; 0:*) return 1 ;; esac
+              if [ "$try" -lt 3 ]; then
+                printf 'waiting  %s: try %s of 3 got no proper answer, the next one is in 20 seconds\n' "$1" "$try"
+                sleep 20
+              fi
+            done
+            return 1
+          }
+
+          count=0
+          for question in \
+            "the leaderboard|/rest/v1/scores?select=total_best&limit=1" \
+            "the list of open servers|/rest/v1/rpc/open_rooms" \
+            "the table behind the server list|/rest/v1/rooms?select=code&limit=1"
+          do
+            what="${question%%|*}"
+            if ask "$what" "${question#*|}"; then count=$((count + 1)); continue; fi
+
+            if [ "$problem" -ne 0 ] || [ "$status" = "540" ]; then
+              if [ "$problem" -eq 6 ]; then why="The address $host does not exist at the moment. A paused project looks like that (and so does a deleted one)."
+              elif [ "$status" = "540" ]; then why="$host says that the project is paused."
+              else why="$host did not answer ($(tr -d '\r\n%' < "$work/curl-said" | cut -c1-150))."
+              fi
+              fail "The online server does not answer" "$why This job cannot wake a paused project. Open supabase.com/dashboard and look at the project. If it is paused, press Resume project and wait until it is running. $again If the project is shown as running, this was only a short break and there is nothing to do."
+            elif [[ "$status" == 5?? ]]; then
+              fail "The online server is not ready" "$host answered with $status three times in a row. A project that was resumed a moment ago needs a few minutes. Open supabase.com/dashboard and look at the project. If it is paused, press Resume project. $again"
+            elif [ "$status" = "404" ] || grep -q -i -e 'PGRST20[25]' -e 'permission denied' -e '42501' -e '42703' -e '42883' -e '42P01' "$work/answer"; then
+              fail "The database is not set up for the site" "The server answers, but $what could not be read (answer $status). In Supabase open SQL Editor, New query, paste the whole of supabase-setup.sql and press Run. It is safe to run it again. $again"
+            elif [ "$status" = "401" ] || [ "$status" = "403" ]; then
+              fail "The server refused the key in app.js" "$host answered with $status. In Supabase open Project Settings, API Keys, copy the Publishable key (it starts with sb_publishable_) and put it into line 6 of app.js, between the quotation marks. On an older project the anon key works too."
+            else
+              printf 'The answer began with: %s\n' "$(tr -d '\r\n%' < "$work/answer" | cut -c1-200)"
+              fail "The server gave an answer this job does not know" "$host answered with $status when asked for $what. Open the site, go to Settings and press Check online features. It tests the same things and more."
+            fi
+          done
+
+          printf '### ✅ The online server is awake\n\n**%s** answered all %s database questions at %s.\n' "$host" "$count" "$(date -u '+%H:%M UTC on %-d %B %Y')" >> "$page"
+          printf '::notice title=The online server is awake::%s answered all %s database questions.\n' "$host" "$count"
