@@ -376,7 +376,7 @@ body.no-motion *,body.no-motion *::before,body.no-motion *::after{animation:none
 
 /* ===== v7 additions: Grandmaster Chess (v9: SVG pieces, board themes, page layout) ===== */
 .chess-wrap{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start;justify-content:center}
-.chess-main{flex:0 1 auto;width:min(600px,100%,max(280px,calc(100vh - 300px)))}
+.chess-main{flex:0 1 auto;width:min(600px,100%,max(280px,calc(100vh - 318px)))}   /* v11: 318 (was 300) - the 2D | 3D switch sits above the board now */
 .chess-side{flex:1 1 260px;min-width:0;max-width:520px}
 .chess-board-wrap{position:relative;width:100%;margin:8px 0}
 .chess-board{display:grid;grid-template-columns:repeat(8,1fr);border:2px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,.35);touch-action:manipulation}
@@ -540,13 +540,16 @@ button.letter{padding:0;font-family:inherit;cursor:pointer}
 button.letter:hover:not(:disabled){border-color:var(--accent)}
 .letter.used{opacity:.28;cursor:default}
 /* 2048: only new and merged tiles animate */
-.m2-cell.m2-new{animation:tilePop .16s both}
-.m2-cell.m2-merge{animation:m2Bump .18s ease}
+.m2-cell.m2-new{animation:tilePop .16s .09s both}                     /* v11: the new tile waits until the others have slid into place */
+.m2-cell.m2-merge{animation:m2Bump .18s .1s ease}
 @keyframes m2Bump{50%{transform:scale(1.14)}}
 /* Mole Smash */
 .mole-hole{touch-action:manipulation}
 .mole-hole.gold.up{border-color:#fbbf24;box-shadow:0 0 18px rgba(251,191,36,.55)}
 .mole-hole.hit{animation:moleHit .16s ease}
+.mole-hole{overflow:hidden}
+.mole-pop{display:block;animation:moleRise .13s ease-out}
+@keyframes moleRise{from{transform:translateY(75%) scale(.7);opacity:.3}}
 @keyframes moleHit{50%{transform:scale(.86)}}
 /* While a game is open the page behind it stands still and is not blurred. Measured on a computer without a graphics chip,
    1920 x 1080: Blue Lock ran at 10 pictures a second with the blurred, animated page behind it and at 60 without. */
@@ -586,3 +589,58 @@ body.game-open .app *,body.game-open .app *::before,body.game-open .app *::after
 .game-tile.flip{animation:tileFlip .24s ease}
 @keyframes tileFlip{from{transform:rotateY(90deg)}to{transform:none}}
 @media(max-width:720px){.bl-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.gd-level{padding:7px 8px}.gd-level strong{font-size:11px}.rps-duel{font-size:38px}}
+
+/* ============ v11: cloud-save line, online check, chess duel in a server ============ */
+.cloud-line{margin:6px 0 10px;color:var(--muted);font-size:11px;line-height:1.6}
+.cloud-line.cloud-bad{color:var(--warn,#fbbf24)}
+body.light .cloud-line.cloud-bad{color:#92400e}
+.check-list{display:grid;gap:8px;margin-top:12px}
+.check-row{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:rgba(255,255,255,.03);font-size:12px;line-height:1.55}
+.check-row strong{display:block}
+.check-row span:not(.check-mark){display:block;margin-top:3px;color:var(--muted);font-size:11px}
+.check-mark{flex:0 0 22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px}
+.check-row.ok .check-mark{background:rgba(74,222,128,.18);color:#4ade80}
+.check-row.bad{border-color:rgba(251,191,36,.5)}
+.check-row.bad .check-mark{background:rgba(251,191,36,.2);color:#fbbf24}
+body.light .check-row.ok .check-mark{color:#15803d}
+body.light .check-row.bad .check-mark{color:#92400e}
+.game-choice-list.mp-modes{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media (max-width:900px){.game-choice-list.mp-modes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.mp-chess{max-width:min(520px,100%);margin:10px auto}
+
+/* ============ v11: chess in 3D ============ */
+.chess-view{display:flex;justify-content:flex-end;gap:4px;margin:0 0 6px}
+.chess-view-btn{min-width:44px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-weight:800;font-size:11px;letter-spacing:.5px;cursor:pointer}
+.chess-view-btn:hover{color:var(--text)}
+.chess-view-btn.active{background:var(--accent);border-color:transparent;color:#0b0d18}
+.chess-view-reset{margin-right:auto}
+.chess-board-wrap.is-3d .chess-board{position:absolute;left:0;top:0;width:100%;height:0;border:0;overflow:hidden;opacity:0;pointer-events:none}
+.chess-3d-box{position:relative}
+.chess-3d{display:block;width:100%;aspect-ratio:1/.77;border-radius:16px;touch-action:pan-y;cursor:grab;background:radial-gradient(ellipse at 50% 58%,rgba(255,255,255,.07),rgba(0,0,0,.28) 72%)}
+.chess-3d-labels{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.chess-3d.turning{cursor:grabbing}
+body.light .chess-3d{background:radial-gradient(ellipse at 50% 58%,rgba(255,255,255,.9),rgba(120,130,160,.28) 75%)}
+.chess-3d-tip{margin:6px 0 0;text-align:center;color:var(--muted);font-size:10px;line-height:1.5}
+
+/* v11: Blue Lock — the choice between the two games, and the thumb controls of the match (phones and tablets) */
+.bl-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 0}
+.bl-mode{padding:11px 8px;border:1px solid rgba(255,255,255,.16);border-radius:13px;background:#101a38;color:#eef2ff;text-align:center;cursor:pointer;line-height:1.5;transition:transform .15s,border-color .15s}
+.bl-mode b{display:block;font-size:13px;letter-spacing:.3px}
+.bl-mode small{display:block;color:#a7b1d2;font-size:10.5px}
+.bl-mode:hover{border-color:rgba(255,255,255,.5)}
+.bl-mode.selected{border-color:#22d3ee;background:#12305a;box-shadow:0 0 0 1px #22d3ee inset}
+.bm-pad{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:10px 4px 0;touch-action:none;user-select:none;-webkit-user-select:none}
+.bm-stick{position:relative;width:118px;height:118px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.22);background:radial-gradient(circle,rgba(255,255,255,.10),rgba(255,255,255,.03));touch-action:none}
+.bm-stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:linear-gradient(160deg,#60a5fa,#2149b8);box-shadow:0 4px 12px rgba(0,0,0,.45);pointer-events:none}
+.bm-btns{display:flex;align-items:flex-end;gap:10px}
+.bm-btn{width:76px;height:76px;border-radius:50%;border:2px solid rgba(255,255,255,.28);background:#16244d;color:#eef2ff;font-size:11px;font-weight:900;letter-spacing:.6px;touch-action:none;-webkit-tap-highlight-color:transparent}
+.bm-btn.bm-shoot{width:88px;height:88px;margin-bottom:14px;background:linear-gradient(160deg,#fb7185,#be123c);border-color:rgba(255,255,255,.4)}
+.bm-btn.on{transform:scale(.93);filter:brightness(1.25)}
+/* a phone held sideways: the stick sits in the bottom-left corner of the screen and the buttons in the bottom-right one, beside the pitch */
+@media(max-height:520px) and (orientation:landscape){
+  .bm-pad{position:fixed;left:0;right:0;bottom:10px;margin:0;padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));pointer-events:none;z-index:6}
+  .bm-pad>*{pointer-events:auto}
+  .bm-stick{width:96px;height:96px}.bm-stick i{width:42px;height:42px;margin:-21px 0 0 -21px}
+  .bm-btns{flex-direction:column;align-items:center;gap:8px}
+  .bm-btn{width:62px;height:62px}.bm-btn.bm-shoot{width:74px;height:74px;margin-bottom:0}
+}
