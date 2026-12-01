@@ -127,7 +127,7 @@ if (!CAN_SAVE) setTimeout(() => toast(BOXED
   ? `👀 Preview window: coins and scores are kept only until you close it${noOnline ? ", and online play is off" : ""}. Open the file in your own browser for the full site.`
   : "⚠️ This browser is not letting the site save anything. Coins and scores will be kept only until you close this tab.", 7000), 900);
 if (noOnline && !BOXED)
-  later(() => toast(window.supabase ? "⚠️ Supabase keys look invalid — URL must be https://xxxx.supabase.co and the anon key pasted fully."
+  later(() => toast(window.supabase ? "⚠️ Supabase keys look invalid — URL must be https://xxxx.supabase.co and the public key pasted fully."
     : "You look offline — the online library could not load. Solo games and chess still work."), 900); // v9: do not blame the keys when the CDN is unreachable
 // v9: plain words when the online server cannot be reached at all (no internet, or the project URL is wrong / the project is paused)
 // v11: when the browser itself is online (and the online library came down from the internet), "check your internet connection"
@@ -5966,13 +5966,13 @@ async function onlineCheck() {
   try {
     if (!sb) return add(false, libMissing ? "The online library did not load" : "There is no server address and key in app.js",
       libMissing ? (BOXED ? "A preview window has no internet. Open the site in your own browser." : "You look offline. Reconnect and reload the page.")
-                 : "Site owner: paste your project's address and anon key into the first lines of app.js.");
+                 : "Site owner: paste your project's address and its public key (the Publishable key) into lines 5 and 6 of app.js.");
     const host = SUPABASE_URL.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
     const set = await authSettings(true);
     if (set?.failed === "net") return add(false, "The online server does not answer",
       `${host} cannot be reached. If your own internet works, the project is asleep or gone. Site owner: open supabase.com/dashboard. A free project is paused after about a week without visitors: press “Resume project”. If the project was deleted, make a new one and put its address and key into the first lines of app.js.`);
     if (set?.failed) return add(false, "The server refused the key in app.js",
-      `It answered with error ${set.failed}. Site owner: copy the “anon” (public) key again from Supabase → Project Settings → API Keys into line 6 of app.js.`);
+      `It answered with error ${set.failed}. Site owner: in Supabase open Project Settings → API Keys, copy the Publishable key (it starts with sb_publishable_) and put it into line 6 of app.js. On an older project the “anon” key works too.`);
     add(true, "The online server answers");
     add(!!set?.external?.email, set?.external?.email ? "Email sign-in is switched on" : "Email sign-in is switched off", "Site owner: Supabase → Authentication → Sign In / Providers → Email.");
     add(!!set?.external?.google, set?.external?.google ? "Google sign-in is switched on" : "Google sign-in is switched off",
