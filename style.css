@@ -604,6 +604,13 @@ body.light .cloud-line.cloud-bad{color:#92400e}
 .check-row.bad .check-mark{background:rgba(251,191,36,.2);color:#fbbf24}
 body.light .check-row.ok .check-mark{color:#15803d}
 body.light .check-row.bad .check-mark{color:#92400e}
+/* v12: the Google steps — a value to paste with its Copy button, and links to the right pages */
+.check-row .check-steps{margin-top:8px}
+.check-row .gh-val{display:block;margin:8px 0 2px;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.5px;text-transform:uppercase}
+.check-row .gh-val span{display:flex;gap:6px;margin-top:4px}
+.check-row .gh-val input{flex:1;min-width:0;min-height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:9px;background:rgba(0,0,0,.25);color:var(--text);font:600 12px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;text-transform:none;letter-spacing:0}
+body.light .check-row .gh-val input{background:#fff}
+.check-row .gh-link{display:inline-block;margin:8px 6px 0 0;text-decoration:none}
 .game-choice-list.mp-modes{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media (max-width:900px){.game-choice-list.mp-modes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .mp-chess{max-width:min(520px,100%);margin:10px auto}
@@ -636,6 +643,11 @@ body.light .chess-3d{background:radial-gradient(ellipse at 50% 58%,rgba(255,255,
 .bm-btn{width:76px;height:76px;border-radius:50%;border:2px solid rgba(255,255,255,.28);background:#16244d;color:#eef2ff;font-size:11px;font-weight:900;letter-spacing:.6px;touch-action:none;-webkit-tap-highlight-color:transparent}
 .bm-btn.bm-shoot{width:88px;height:88px;margin-bottom:14px;background:linear-gradient(160deg,#fb7185,#be123c);border-color:rgba(255,255,255,.4)}
 .bm-btn.on{transform:scale(.93);filter:brightness(1.25)}
+/* v12: the camera buttons under the pitch (turn left, change camera, turn right) */
+.bm-cam{display:flex;justify-content:center;align-items:center;gap:8px;margin:8px 0 0;user-select:none;-webkit-user-select:none}
+.bm-cb{min-width:44px;min-height:36px;padding:6px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.28);background:#16244d;color:#eef2ff;font-size:14px;font-weight:800;letter-spacing:.4px;touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.bm-cb.bm-cmode{min-width:136px;font-size:11px}
+.bm-cb.on,.bm-cb:active{filter:brightness(1.35)}
 /* a phone held sideways: the stick sits in the bottom-left corner of the screen and the buttons in the bottom-right one, beside the pitch */
 @media(max-height:520px) and (orientation:landscape){
   .bm-pad{position:fixed;left:0;right:0;bottom:10px;margin:0;padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));pointer-events:none;z-index:6}
@@ -643,4 +655,6 @@ body.light .chess-3d{background:radial-gradient(ellipse at 50% 58%,rgba(255,255,
   .bm-stick{width:96px;height:96px}.bm-stick i{width:42px;height:42px;margin:-21px 0 0 -21px}
   .bm-btns{flex-direction:column;align-items:center;gap:8px}
   .bm-btn{width:62px;height:62px}.bm-btn.bm-shoot{width:74px;height:74px;margin-bottom:0}
+  .bm-cam{position:fixed;top:54px;right:max(12px,env(safe-area-inset-right));flex-direction:column;align-items:flex-end;gap:5px;margin:0;z-index:6}
+  .bm-cb{min-width:40px;min-height:30px;padding:3px 8px}.bm-cb.bm-cmode{min-width:0;font-size:9px;padding:3px 6px}
 }
