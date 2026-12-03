@@ -1,4 +1,4 @@
--- SOLLI-GAMES: database setup (v11)
+-- SOLLI-GAMES: database setup (v12)
 --
 -- Where to run it: Supabase dashboard -> SQL Editor -> New query -> paste ALL of this -> Run.
 -- It is safe to run again at any time. It only adds what is missing. It never deletes a player's data.
@@ -9,6 +9,7 @@
 --   2. saves        each signed-in player's progress, readable and writable by that player only   (new in v11)
 --   3. rooms        the list of open multiplayer servers
 --   4. presence     the admin "who is online" list, readable by site admins only
+--   5. coin_adjust  SI Coins a site admin gave to a player or took away                          (new in v12)
 --
 -- Never put a secret key (sb_secret_... or service_role) into app.js. The site only needs the public one:
 -- the Publishable key (sb_publishable_...), or on an older project the anon key.
@@ -151,13 +152,55 @@ grant execute on function public.visitor_heartbeat(jsonb) to anon, authenticated
 
 
 -- ---------------------------------------------------------------------------
+-- 5. Admin tool (v12): a site admin gives SI Coins to a player, or takes some away.
+--    The database keeps one running total per player. The player's own device takes the change in the next
+--    time it talks to the server. Only an account listed in site_admins can change anything here;
+--    a player can read his own line and nobody else's.
+-- ---------------------------------------------------------------------------
+create table if not exists public.coin_adjust (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  total integer not null default 0,
+  updated_at timestamptz not null default now(),
+  by_admin uuid
+);
+alter table public.coin_adjust enable row level security;
+drop policy if exists coin_adjust_read on public.coin_adjust;
+create policy coin_adjust_read on public.coin_adjust for select to authenticated using (user_id = auth.uid() or public.is_site_admin());
+revoke all on public.coin_adjust from anon, authenticated;
+grant select on public.coin_adjust to authenticated;
+
+create or replace function public.admin_change_coins(target uuid, amount integer) returns integer
+language plpgsql security definer set search_path = public as $$
+declare t integer;
+begin
+  if not public.is_site_admin() then
+    raise exception 'Only a site admin can change a player''s SI Coins' using errcode = '42501';
+  end if;
+  if amount is null or amount = 0 or abs(amount) > 1000000 then
+    raise exception 'The amount must be between 1 and 1000000';
+  end if;
+  if not exists (select 1 from auth.users where id = target) then
+    raise exception 'There is no such player';
+  end if;
+  insert into public.coin_adjust as c (user_id, total, updated_at, by_admin) values (target, amount, now(), auth.uid())
+  on conflict (user_id) do update set total = c.total + excluded.total, updated_at = now(), by_admin = auth.uid()
+  returning c.total into t;
+  -- the leaderboard shows a player's coins too: change that number now, so the admin sees it at once
+  update public.scores set coins = greatest(0, coalesce(coins, 0) + amount) where user_id = target;
+  return t;
+end; $$;
+revoke all on function public.admin_change_coins(uuid, integer) from public;
+grant execute on function public.admin_change_coins(uuid, integer) to authenticated;
+
+
+-- ---------------------------------------------------------------------------
 -- Tell the API about the new tables straight away
 -- ---------------------------------------------------------------------------
 notify pgrst, 'reload schema';
 
 
 -- ---------------------------------------------------------------------------
--- OPTIONAL, later: make yourself a site admin (to see who is online on the Admin page).
+-- OPTIONAL, later: make yourself a site admin (to see who is online on the Admin page, and to give or take SI Coins).
 -- Sign in on the site first, then run this ONE statement with your own email address:
 --
 --   insert into public.site_admins(user_id)
