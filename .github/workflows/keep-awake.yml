@@ -5,7 +5,7 @@
 #   start and both slashes. GitHub makes the two folders while you type the slashes.
 #
 # WHAT IT DOES
-#   Four times a day GitHub runs the small script below. It reads the server address and the public key
+#   Eight times a day GitHub runs the small script below. It reads the server address and the public key
 #   from lines 5 and 6 of app.js in this repository, then asks the database three small questions (the
 #   ones the website asks for the leaderboard and the server list). Supabase pauses a free project whose
 #   database got too few requests in a week. These requests are that activity.
@@ -13,6 +13,9 @@
 # WHAT IT CANNOT DO
 #   - It cannot wake a project that is already paused. The run then fails (a red X in the Actions tab)
 #     and the page of that run says what to press in Supabase.
+#   - It cannot make GitHub's timer start it. GitHub starts timed jobs late when it is busy and leaves
+#     some out altogether. That is why it is asked for eight times a day when a few would do. Look at the
+#     Actions tab now and then: if nothing has run for a day, press "Run workflow" yourself.
 #   - GitHub switches a timed job off after 60 days in which nothing in the repository changed.
 #     Changing any file starts the 60 days again. If it was switched off, press Actions, then
 #     "Keep the online server awake", then "Enable workflow".
@@ -28,7 +31,7 @@ name: Keep the online server awake
 
 on:
   schedule:
-    - cron: '23 */6 * * *'      # at 00:23, 06:23, 12:23 and 18:23 (UTC), every day
+    - cron: '23 */3 * * *'      # every three hours, at 23 minutes past (UTC): 00:23, 03:23, 06:23 and so on
   workflow_dispatch:            # this line adds the "Run workflow" button
 
 permissions:
