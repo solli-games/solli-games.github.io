@@ -1,4 +1,4 @@
-/* SOLLI-GAMES — app.js v11 (solo + multiplayer + Chess Arena page + admin live presence; v11: Google sign-in that comes back to the site, progress saved in the account, sturdier servers, 3D chess, Blue Lock match) */
+/* SOLLI-GAMES — app.js v12 (solo + multiplayer + Chess Arena page + admin live presence; v11: Google sign-in that comes back to the site, progress saved in the account, sturdier servers, 3D chess, Blue Lock match; v12: Blue Lock in depth with a camera that turns and weightier physics, the admin can take SI Coins away, the Google steps) */
 "use strict";
 
 /* ======= PASTE YOUR SUPABASE KEYS HERE (auth + multiplayer + leaderboard) ======= */
@@ -62,7 +62,7 @@ function coin(size = 16) {
 
 /* ---------- Data ---------- */
 const GAMES = [
-  {id:"bluelock", title:"Blue Lock: Rival Battle", category:"football", tag:"EGOIST FOOTBALL", symbol:"⚽", d1:"🔥", d2:"🏆", description:"Pixel-art football. Play a real 4-a-side match as the striker — run, pass, tackle, shoot, first to 5 goals — or take the Striker Duel penalties. 6 strikers, Flow State.", a:"#0d2f55", b:"#0a1428", glow:"rgba(59,130,246,.5)"},
+  {id:"bluelock", title:"Blue Lock: Rival Battle", category:"football", tag:"EGOIST FOOTBALL", symbol:"⚽", d1:"🔥", d2:"🏆", description:"Pixel-art football. Play a real 4-a-side match as the striker — run, pass, tackle, curl shots into the corner, first to 5 goals — with a camera you can turn right round the pitch. Or take the Striker Duel penalties. 6 strikers, Flow State.", a:"#0d2f55", b:"#0a1428", glow:"rgba(59,130,246,.5)"},
   {id:"chess", title:"Grandmaster Chess", category:"strategy", tag:"FULL-RULES CHESS", symbol:"♞", d1:"♜", d2:"♛", description:"Full-rules chess vs the computer (3 levels) or a friend, plus mate puzzles and your own rating — in the Chess Arena.", a:"#3a2a12", b:"#1a1430", glow:"rgba(250,204,21,.45)"},
   {id:"geometry", title:"Neon Dash: Geometry Rush", category:"arcade", tag:"RHYTHM RUNNER", symbol:"▲", d1:"🎵", d2:"✨", description:"Three fast levels of spikes, pads, rings and ship flights. Hold to jump — one touch and you start again.", a:"#152f55", b:"#422080", glow:"rgba(34,211,238,.45)"},
   {id:"flappy",   title:"Sky Flap",                category:"arcade", tag:"ONE-TAP FLYER", symbol:"🐦", d1:"☁️", d2:"🪽", description:"Tap to flap through neon gates. One touch and it's over.", a:"#0d3a52", b:"#123055", glow:"rgba(103,232,249,.45)"},
@@ -197,10 +197,19 @@ const Sound = {
 
 /* ---------- Toast ---------- */
 function toast(msg, ms = 3000) {
-  const t = document.createElement("div");
-  t.className = "toast"; t.textContent = msg;
-  $("#toastContainer").appendChild(t);
-  setTimeout(() => { t.style.opacity = "0"; setTimeout(() => t.remove(), 250); }, ms);
+  const box = $("#toastContainer");
+  // v11: the same words are on the screen already (a button pressed again and again, for one): no second copy on top of them.
+  // The message that is there stays for its full time again, and gives a small nod so the press is seen.
+  let t = [...box.children].find((x) => x.textContent === String(msg) && !x.dataset.going);
+  if (t) {
+    clearTimeout(t.sgTimer);
+    if (!document.body.classList.contains("no-motion")) { try { t.animate([{ transform: "scale(1.04)" }, { transform: "none" }], 220); } catch {} }
+  } else {
+    t = document.createElement("div");
+    t.className = "toast"; t.textContent = msg;
+    box.appendChild(t);
+  }
+  t.sgTimer = setTimeout(() => { t.dataset.going = "1"; t.style.opacity = "0"; setTimeout(() => t.remove(), 250); }, ms);
 }
 
 /* ---------- Avatars ---------- */
@@ -330,7 +339,7 @@ if (sb) {
      overwrite each other: the one that is behind first takes the newer save, or merges it if it has unsaved changes itself.
    - Merging keeps the higher number, the longer list and every pass, so nothing a player earned is lost.
    - Device clocks are never compared with each other (a phone with the wrong date would win or lose every time). */
-const cloud = { uid: null, rev: null, dirty: false, look: [], seq: 0, busy: false, tries: 0, timer: null, state: "off", why: "", token: "" };
+const cloud = { uid: null, rev: null, dirty: false, look: [], seq: 0, busy: false, tries: 0, timer: null, state: "off", why: "", token: "", adjAt: 0, noAdj: false };
 const cloudOn = () => !!(sb && sessionUser && cloud.uid === sessionUser.id);
 const hasProgress = (s) => !!s && ((s.played || 0) > 0 || (s.coins || 0) > 0 || (s.passes || []).length > 0);
 function cloudRemember() { if (cloud.uid) write("sgCloud_" + cloud.uid, { rev: cloud.rev, dirty: cloud.dirty, look: cloud.look }); }
@@ -364,6 +373,25 @@ function cloudApply(data) {              // put a save from the account onto thi
   applyProfile();
   updateAccountUI();
 }
+/* v12: SI Coins that an admin gave to this player, or took away (Admin Control → Global players; supabase-setup.sql, part 5).
+   The server keeps one running total for each player. "scores.adj" is how much of that total this save has taken in already.
+   The difference is applied once, by whichever of the player's devices sees it first, and travels on with the save.
+   (Two devices that both had unsaved changes are merged as always, the higher number of each kind: a save that has not taken a
+   removal in yet has the higher coins and the higher "adj", so the removal is then taken in here, once. See cloudPull.) */
+async function cloudAdjust() {
+  if (!cloudOn() || cloud.noAdj) return;
+  const uid = cloud.uid; let row = null, error = null;
+  cloud.adjAt = Date.now();
+  try { ({ data: row, error } = await sb.from("coin_adjust").select("total").eq("user_id", uid).maybeSingle()); } catch (e) { error = e; }
+  if (!cloudOn() || cloud.uid !== uid) return;
+  if (error) { if (/PGRST205|42P01|schema cache|does not exist/i.test((error.code || "") + " " + (error.message || ""))) cloud.noAdj = true; return; }     // a project whose setup file is older than v12 has no such list: nothing to do
+  const total = row ? Number(row.total) || 0 : 0, diff = total - (Number(scores.adj) || 0);
+  if (!diff) return;
+  const before = scores.coins || 0;
+  scores.coins = Math.max(0, before + diff); scores.adj = total;
+  saveScores(); renderAll();
+  toast(diff < 0 ? `An admin took ${(before - scores.coins).toLocaleString()} SI Coins away from your account.` : `An admin gave you ${diff.toLocaleString()} SI Coins.`, 8000);
+}
 function cloudPaint() {
   const u = activeUser();
   const text = !u ? (sb ? "Sign in to keep your progress in your account, on every device." : "Progress is saved on this device.")
@@ -374,7 +402,7 @@ function cloudPaint() {
     : "☁️ Progress is saved to your account. Sign in on any device to carry on.";
   $$(".cloud-line").forEach((el) => { el.textContent = text; el.classList.toggle("cloud-bad", cloud.state === "error" && !!sessionUser); });
 }
-function cloudStop() { clearTimeout(cloud.timer); Object.assign(cloud, { uid: null, rev: null, dirty: false, look: [], busy: false, tries: 0, state: "off", why: "" }); cloudPaint(); }
+function cloudStop() { clearTimeout(cloud.timer); Object.assign(cloud, { uid: null, rev: null, dirty: false, look: [], busy: false, tries: 0, state: "off", why: "", adjAt: 0, noAdj: false }); cloudPaint(); }
 function cloudFail(error) {
   const m = String(error?.message || error || "") + " " + (error?.code || "");
   cloud.state = "error";
@@ -416,6 +444,9 @@ async function cloudPull(first) {
     if (keepMine) {
       const mine = cloudSnapshot(), theirs = (row.data && row.data.settings) || {};
       data = mergeSave(mine, row.data);
+      // (v12) How much of the admin's changes a save has taken in: a save that does not say so has taken in none. The merged save
+      // counts as having taken in the higher of the two; cloudAdjust() below then brings it to what the server says.
+      if (data.scores && typeof data.scores === "object") data.scores.adj = Math.max(Number(mine.scores && mine.scores.adj) || 0, Number(row.data && row.data.scores && row.data.scores.adj) || 0);
       // Settings are not "the higher of the two" (a switch could never be turned off again): the account's are taken,
       // except the ones that were changed on this device since its last save.
       data.settings = Object.assign({}, mine.settings, theirs);
@@ -427,6 +458,7 @@ async function cloudPull(first) {
   }
   cloudRemember();
   cloud.state = cloud.dirty ? "saving" : "saved"; cloud.why = ""; cloudPaint();      // "saved" is only said when nothing is waiting to be sent
+  await cloudAdjust();                                                              // v12: coins an admin gave or took (this marks the save as changed when there are any)
   if (cloud.dirty) cloudPush();
 }
 function adoptGuest() {                  // a new account on a device where someone played as a guest: that progress moves into the account
@@ -454,6 +486,7 @@ async function cloudPush() {
   cloud.rev = rows[0].rev; cloud.dirty = cloud.seq !== seq; if (!cloud.dirty) cloud.look = []; cloud.tries = 0; cloudRemember();
   cloud.state = cloud.dirty ? "saving" : "saved"; cloud.why = ""; cloudPaint();      // something changed while this save was on its way: it is not all saved yet
   if (cloud.dirty) cloud.timer = setTimeout(cloudPush, 1200);
+  else if (Date.now() - cloud.adjAt > 45000) cloudAdjust();                         // v12: a player who stays on the site hears of an admin's change after his next game
 }
 // The tab is put away or closed: send what is still unsaved at once ("keepalive" lets the request finish after the page is gone).
 // The tab comes back: another device may have played in the meantime, so look at the account again.
@@ -537,7 +570,8 @@ async function googleSignIn() {
   const set = await authSettings();
   if (set?.failed === "net") return toast("Google sign-in: " + onlineErr("failed to fetch") + ".", 6000);
   if (set?.external && set.external.google === false)      // without this check the visitor lands on a page of raw error text
-    return toast("Google sign-in is not switched on for this site yet. Site owner: Supabase → Authentication → Sign In / Providers → Google.", 9000);
+  { if (adminUnlocked) { closeModal("authModal"); return openGoogleHelp(); }      // v12: the owner is shown the steps instead
+    return toast("Google sign-in is not switched on for this site yet. Site owner: Settings → Check online features shows the steps.", 9000); }
   try { sessionStorage.setItem("sgGoogleTrip", String(Date.now())); } catch {}
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: SITE_HOME, queryParams: { prompt: "select_account" } } });
   if (error) toast("Google sign-in failed: " + onlineErr(error));
@@ -556,7 +590,7 @@ if (sb && SITE_HOME) setTimeout(() => {
  $("#authForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#authError");
-  const fail = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  const fail = (m, good) => { err.textContent = m; err.style.color = good ? "inherit" : ""; err.classList.remove("hidden"); };   // good: news, not an error
   const name = $("#authName").value.trim();
   const email = $("#authEmail").value.trim();
   const pass = $("#authPassword").value;
@@ -564,13 +598,25 @@ if (sb && SITE_HOME) setTimeout(() => {
   if (pass.length < 6) return fail("Password must be at least 6 characters.");
   if (authMode === "signup" && name.length < 2) return fail("Enter a player name (2+ characters).");
   if (sb) {
-    const { error } = authMode === "signup"
-      ? await sb.auth.signUp({ email, password: pass, options: { data: { name } } })
-      : await sb.auth.signInWithPassword({ email, password: pass });
-    if (error) return fail(error.message.includes("confirmed") ? "Check your inbox — confirm your email first, then sign in." : onlineErr(error).replace(/^t/, "T"));
+    const signup = authMode === "signup", btn = $("#authSubmit"), label = btn.textContent;
+    if (btn.disabled) return;                  // the answer to the last press is still on its way
+    btn.disabled = true; btn.textContent = signup ? "Creating your account…" : "Signing in…"; err.classList.add("hidden");
+    let data = null, error = null;
+    try {
+      // "emailRedirectTo": the link in the confirmation mail leads back to this page (when the site's address is allowed in Supabase)
+      ({ data, error } = signup
+        ? await sb.auth.signUp({ email, password: pass, options: Object.assign({ data: { name } }, SITE_HOME ? { emailRedirectTo: SITE_HOME } : {}) })
+        : await sb.auth.signInWithPassword({ email, password: pass }));
+    } catch (e) { error = e; }
+    finally { btn.disabled = false; btn.textContent = label; }
+    if (error) return fail(await authErr(error));
     $("#authForm").reset();
-    if (authMode === "signup") toast("Account created! Check your inbox if email confirmation is on.");
-    return;
+    if (!signup || data?.session) return;      // signed in: applySession() closes this window and says welcome
+    // v11: the account exists, but nobody is signed in yet, because the project asks for the link in a mail first.
+    // Say that here and leave it on the screen. (Before: a three-second note that did not say whether a mail was coming.)
+    setAuthMode("signin");
+    if (Array.isArray(data?.user?.identities) && !data.user.identities.length) return fail("That email already has an account. Sign in with it here.");
+    return fail(`One more step: a mail is on its way to ${email}. Open the link in it and you are signed in. Nothing after a few minutes? Look in the spam folder.`, true);
   }
   const id = "local:" + email.toLowerCase();
   if (isBanned({ id, email })) return fail("This account is banned from the arcade.");
@@ -580,6 +626,20 @@ if (sb && SITE_HOME) setTimeout(() => {
   $("#authForm").reset(); closeModal("authModal");
   toast(`Welcome, ${user.name}! (demo mode)`);
 });
+// v11: what the sign-in server answered, in words a player can act on. Its own words for a mail it may not send are
+// "Email address … cannot be used as it is not authorized", which reads as if the player had typed the address wrong.
+async function authErr(error) {
+  const code = String(error?.code || ""), m = String(error?.message || "");
+  if (/failed to fetch|networkerror|load failed|fetch failed/i.test(m)) return onlineErr(error).replace(/^t/, "T");
+  const set = await authSettings(), google = set?.external?.google ? " Or use Continue with Google." : "";
+  if (code === "email_address_not_authorized" || /not authorized/i.test(m))
+    return "This site cannot send its sign-up mail to that address yet." + google + " Site owner: Settings → Check online features says how to open sign-up for everybody.";
+  if (code === "over_email_send_rate_limit" || /email rate limit/i.test(m))
+    return "The site has sent as many sign-up mails as it may for now. Try again in an hour." + google;
+  if (code === "email_not_confirmed" || /confirmed/i.test(m)) return "Check your inbox — confirm your email first, then sign in.";
+  if (code === "user_already_exists" || /already registered/i.test(m)) return "That email already has an account. Choose Sign in above.";
+  return m;
+}
 async function signOut() {
   if (!activeUser()) { toast("You are not signed in."); return; }
   if (mp.code) mpTeardown(true);
@@ -727,6 +787,8 @@ async function renderLiveUsers() {
   }
   try {
     const { data: permitted, error: permissionError } = await sb.rpc("is_site_admin");
+    // (the owner has just run the line that makes him a site admin, and comes back to this tab: "Your account" follows by itself)
+    if (!permissionError && adminSelfSaid !== null && adminSelfSaid !== !!permitted && currentPage === "admin") renderAdminSelf();
     if (permissionError || !permitted) throw new Error("Admin authorisation required");
     const since = new Date(Date.now() - 90 * 1000).toISOString();
     const { data, error } = await sb.from("presence").select("*").gte("last_seen", since).order("last_seen", { ascending: false });
@@ -746,27 +808,124 @@ async function renderLiveUsers() {
         <td>${secondsAgo(p.last_seen)}</td></tr>`;
     }).join("") : `<tr><td colspan="4"><div class="empty-state">Nobody online right now — open the site in another tab or device to test.</div></td></tr>`;
   } catch (err) {
-    noteEl.textContent = "Live view requires Supabase sign-in with an authorised admin account. See SETUP.md; also check the SQL is installed.";
+    noteEl.textContent = "Who is online is shown to a site admin's account only. “Your account”, at the top of this page, says where yours stands and what to do.";
     rowsEl.innerHTML = `<tr><td colspan="4"><div class="empty-state">Live data unavailable.</div></td></tr>`;
   }
+}
+/* ---------- Admin page: where the owner's own account stands (v12) ----------
+   The admin password opens this page on one device. It proves nothing to the database (anybody can read a password out of a
+   page), so the two parts that reach other people, "Live now" and "SI Coins ±", work only for an account that the database
+   lists as a site admin. This panel says where the signed-in account stands and hands the owner the one line to run in
+   Supabase, with that account already in it: nothing to type, nothing to get wrong. It also says when the database is still
+   without the part that version 12 brought. */
+let adminSelfSeq = 0, adminSelfFor = null, adminSelfSaid = null;      // adminSelfFor: the account the panel was last asked about ("" = nobody signed in); adminSelfSaid: what it then said (true = a site admin, false = not one, null = nothing yet)
+async function renderAdminSelf() {
+  const box = $("#adSelf");
+  if (!box) return;
+  const seq = ++adminSelfSeq, shown = box.dataset.shown;          // shown: the account whose answer stands in the panel now
+  adminSelfFor = sessionUser?.id || ""; adminSelfSaid = null; box.dataset.shown = "";
+  box.setAttribute("aria-busy", "true");                           // (a screen reader waits with reading the panel out until the answer is in)
+  try { await adminSelfPaint(box, seq, shown); }
+  finally { if (seq === adminSelfSeq) box.setAttribute("aria-busy", "false"); }
+}
+async function adminSelfPaint(box, seq, shown) {
+  const mark = (ok) => `<span class="check-mark" aria-hidden="true"${ok === "note" ? ' style="background:rgba(127,127,127,.24)"' : ""}>${ok === "note" ? "i" : ok ? "✓" : "✗"}</span>`;
+  const row = (ok, key, title, body) => `<div class="check-row ${ok === "note" ? "note" : ok ? "ok" : "bad"}" data-ad-self="${key}">${mark(ok)}<div><strong>${escapeHTML(title)}</strong>${body || ""}</div></div>`;
+  const again = '<button type="button" class="btn btn-small gh-link" data-ad-check>Check again</button>';
+  if (!sb) {
+    box.innerHTML = row("note", "account", "There is no online server here",
+      `<span>${escapeHTML(libMissing ? offlineWhy("This part") : "Paste your Supabase address and key into the first lines of app.js (README).")} The accounts on this device, further down, work without it.</span>`);
+    return;
+  }
+  if (!sessionUser) {
+    box.innerHTML = row(false, "account", "You are not signed in",
+      `<span>Sign in with your own account. This panel then says whether that account is a site admin, and what to do if it is not.</span><button type="button" class="btn btn-small btn-primary gh-link" data-ad-signin>Sign in</button>`);
+    return;
+  }
+  const me = sessionUser, who = me.email || me.name, g = googleHelpParts();
+  if (shown !== me.id) box.innerHTML = '<div class="empty-state">Checking…</div>';        // (an answer about this same account stays up until the new one is in)
+  const missing = (e) => /PGRST20[25]|42P01|42883|schema cache|does not exist|could not find/i.test((e?.code || "") + " " + (e?.message || ""));
+  let permitted = null, error = null, tool = null;
+  try { ({ data: permitted, error } = await sb.rpc("is_site_admin")); } catch (e) { error = e; }
+  // the newest part of the database (version 12): the list that the SI Coins tool writes into
+  try { const r = await sb.from("coin_adjust").select("user_id").limit(1); tool = !r.error ? true : missing(r.error) ? false : null; } catch { tool = null; }
+  if (seq !== adminSelfSeq || sessionUser?.id !== me.id) return;        // a newer look is on its way, or somebody else has signed in meanwhile
+  adminSelfSaid = error ? null : !!permitted; box.dataset.shown = me.id;
+  const val = (label, v) => `<label class="gh-val">${label}<span><input type="text" readonly value="${escapeHTML(v)}"><button type="button" class="btn btn-small" data-copy-val>Copy</button></span></label>`;
+  const editor = `<a class="btn btn-small gh-link" href="${g.dash("sql/new")}" target="_blank" rel="noopener">Open the SQL Editor in Supabase ↗</a>`;
+  const setup = "Supabase → SQL Editor → New query → paste the whole of supabase-setup.sql → Run. It is safe to run again.";
+  let html;
+  if (error && missing(error)) html = row(false, "account", "The database is not set up for the admin page",
+    `<span>It does not know what a site admin is yet. Site owner: ${setup} Then press Check again.</span>${editor}${again}`);
+  else if (error) html = row("note", "account", "The server could not be asked about your account", `<span>${escapeHTML(onlineErr(error).replace(/^t/, "T").replace(/[^.!?]$/, "$&."))}</span>${again}`);
+  else if (permitted) html = row(true, "account", `${who} is a site admin`, "<span>“Live now” and “SI Coins ±” work for this account.</span>");
+  else if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(me.id)) html = row("note", "account", `${who} is not a site admin`, "<span>README, “Make yourself a site admin”, says how to change that.</span>");
+  else html = row(false, "account", `${who} is not a site admin yet`,
+    `<span>Until it is, “Live now” stays empty and “SI Coins ±” is refused. Do this once, as the owner of the Supabase project: open the <b>SQL Editor</b>, press <b>New query</b>, paste the line below and press <b>Run</b>. Supabase answers “Success. No rows returned”. Then press Check again.</span>${val("The line to paste (it names this account)", `insert into public.site_admins(user_id) values ('${me.id}') on conflict do nothing;`)}${editor}${again}`);
+  if (tool === false) html += row(false, "db", "The database does not have the SI Coins tool yet",
+    `<span>It came with version 12 of the site, in a newer supabase-setup.sql than the one this database was set up with. Site owner: ${setup} Then press Check again.</span>${editor}${again}`);
+  else if (tool) html += row(true, "db", "The database has the SI Coins tool");
+  box.innerHTML = html;
+}
+// puts the value next to a small "Copy" button on the clipboard; where copying is not allowed, it marks the value instead
+async function copyVal(b) {
+  const input = b.parentElement.querySelector("input");
+  try { await navigator.clipboard.writeText(input.value); b.textContent = "Copied ✓"; setTimeout(() => { b.textContent = "Copy"; }, 1600); }
+  catch { input.focus(); input.select(); toast("It is marked for you: now press Ctrl + C (on a phone: hold a finger on it and choose Copy)."); }
 }
 async function renderGlobalPlayers() {
   const rowsEl = $("#globalRows"), noteEl = $("#globalNote");
   if (!rowsEl) return;
-  if (!sb) { noteEl.textContent = "Global player list needs Supabase (see README)."; rowsEl.innerHTML = `<tr><td colspan="5"><div class="empty-state">Demo mode — no global data.</div></td></tr>`; return; }
+  if (!sb) { noteEl.textContent = "Global player list needs Supabase (see README)."; rowsEl.innerHTML = `<tr><td colspan="6"><div class="empty-state">Demo mode — no global data.</div></td></tr>`; return; }
   try {
-    const { data, error } = await sb.from("scores").select("name,coins,total_best,updated_at").order("total_best", { ascending: false }).limit(50);
+    const { data, error } = await sb.from("scores").select("user_id,name,coins,total_best,updated_at").order("total_best", { ascending: false }).limit(50);
     if (error) throw error;
-    noteEl.textContent = "Every signed-in player whose scores synced to Supabase, ranked by best score.";
+    globalList = data || [];
+    noteEl.textContent = "Every signed-in player whose scores synced to Supabase, ranked by best score. “SI Coins ±” takes coins away from a player, or gives some, wherever that player is. It needs your own account to be a site admin: “Your account”, at the top of this page, says where yours stands.";
     rowsEl.innerHTML = (data && data.length) ? data.map((p, i) =>
       `<tr><td class="rank-tag">#${i + 1}</td><td><div class="player-cell"><span class="mini-avatar">${escapeHTML((p.name || "?").charAt(0).toUpperCase())}</span><strong>${escapeHTML(p.name || "Player")}</strong></div></td>
        <td>${coin(14)} ${(p.coins || 0).toLocaleString()}</td><td><strong>${(p.total_best || 0).toLocaleString()}</strong></td>
-       <td>${p.updated_at ? timeAgo(new Date(p.updated_at).getTime()) : "—"}</td></tr>`).join("")
-      : `<tr><td colspan="5"><div class="empty-state">No synced players yet — sign in and finish a game.</div></td></tr>`;
+       <td>${p.updated_at ? timeAgo(new Date(p.updated_at).getTime()) : "—"}</td>
+       <td><button class="btn btn-small" type="button" data-coins="${i}">SI Coins ±</button></td></tr>`).join("")
+      : `<tr><td colspan="6"><div class="empty-state">No synced players yet — sign in and finish a game.</div></td></tr>`;
   } catch {
     noteEl.textContent = "Could not load global players — run supabase-setup.sql.";
-    rowsEl.innerHTML = `<tr><td colspan="5"><div class="empty-state">Global data unavailable.</div></td></tr>`;
+    rowsEl.innerHTML = `<tr><td colspan="6"><div class="empty-state">Global data unavailable.</div></td></tr>`;
   }
+}
+/* v12: SI Coins of a player anywhere (Admin Control → Global players → "SI Coins ±").
+   The admin password of this page is only a door on this device: anybody can read app.js. So the database decides. It carries
+   the change out only for an account that is listed as a site admin (supabase-setup.sql, part 5), and writes it into a list
+   from which the player's own device takes it in (cloudAdjust above). */
+let globalList = [], coinFor = null;
+function openCoinModal(p) {
+  coinFor = p;
+  $("#coinWho").innerHTML = `<strong>${escapeHTML(p.name || "Player")}</strong> has ${coin(14)} <b id="coinHas">${(p.coins || 0).toLocaleString()}</b> SI Coins on the leaderboard.`;
+  $("#coinAmt").value = 100; $("#coinError").classList.add("hidden");
+  openModal("coinModal");
+}
+async function changeCoins(sign) {
+  const err = $("#coinError"), fail = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  const amt = Math.round(Number($("#coinAmt").value) || 0), p = coinFor;
+  if (!p || !sb) return;
+  if (!(amt >= 1 && amt <= 1000000)) return fail("Type a number from 1 to 1,000,000.");
+  if (!sessionUser) return fail("Sign in with your own account first (the one you made a site admin). The admin password alone cannot change other players.");
+  const btns = [$("#coinTake"), $("#coinGive")];
+  if (btns[0].disabled) return;
+  btns.forEach((b) => (b.disabled = true)); err.classList.add("hidden");
+  let error = null;
+  try { ({ error } = await sb.rpc("admin_change_coins", { target: p.user_id, amount: sign * amt })); } catch (e) { error = e; }
+  btns.forEach((b) => (b.disabled = false));
+  if (error) {
+    const m = (error.code || "") + " " + (error.message || "");
+    return fail(/PGRST202|could not find the function/i.test(m) ? "This site's database does not have the admin tool yet. Site owner: run supabase-setup.sql again (it is safe to run again)."
+      : /42501|site admin/i.test(m) ? "The server refused: the account you are signed in with is not a site admin. “Your account”, at the top of the admin page, says what to do."
+      : onlineErr(error).replace(/^t/, "T"));
+  }
+  closeModal("coinModal");
+  toast(sign < 0 ? `Took ${amt.toLocaleString()} SI Coins away from ${p.name || "the player"}. Their device takes it in when it next talks to the server.`
+                 : `Gave ${amt.toLocaleString()} SI Coins to ${p.name || "the player"}. Their device takes it in when it next talks to the server.`, 7000);
+  renderGlobalPlayers();
 }
 function openPlayerModal(id) {
   pmId = id;
@@ -784,12 +943,14 @@ function openPlayerModal(id) {
   $("#pmSeen").textContent = timeAgo(s.history?.[0]?.date || acc.lastLogin);
   $("#pmPassSel").innerHTML = SHOP.passes.map(p => `<option value="${p.id}">${p.icon} ${p.name}</option>`).join("");
   $("#pmVip").textContent = acc.vip ? "Remove VIP" : "Make VIP";
+  // v12: this card works on what this device holds. Say so for an account that lives online and is not the one signed in here.
+  $("#pmLocal").classList.toggle("hidden", !(sb && /^[0-9a-f-]{36}$/i.test(String(id)) && activeUser()?.id !== id));
   $("#pmBan").textContent = banned ? "Unban" : "Ban";
   openModal("playerModal");
 }
 function mutateTarget(fn) {
   const s = targetScores(pmId); fn(s); write("sgScores_" + pmId, s);
-  if (activeUser()?.id === pmId) { loadScores(); renderAll(); }
+  if (activeUser()?.id === pmId) { loadScores(); renderAll(); cloudMark(); }      // (v12: cloudMark, so a change to the signed-in player himself goes into his account at once)
   renderAdmin(); openPlayerModal(pmId);
 }
  $("#adminRows").addEventListener("click", (e) => {
@@ -802,6 +963,13 @@ function mutateTarget(fn) {
   const amt = Math.max(1, Math.round(Number($("#pmGiftAmt").value) || 0));
   mutateTarget((s) => { s.coins = (s.coins || 0) + amt; });
   toast(`Gift sent: ${amt} SI Coins`);
+});
+ // v12: the other way round. Never below zero; the toast says how many were really taken.
+ $("#pmTake").addEventListener("click", () => {
+  const amt = Math.max(1, Math.round(Number($("#pmGiftAmt").value) || 0));
+  let took = 0;
+  mutateTarget((s) => { took = Math.min(Math.max(0, s.coins || 0), amt); s.coins = Math.max(0, s.coins || 0) - took; });
+  toast(took ? `Removed ${took.toLocaleString()} SI Coins` : "That player has no SI Coins to remove.");
 });
  $("#pmGrant").addEventListener("click", () => {
   const pass = $("#pmPassSel").value;
@@ -831,6 +999,11 @@ function mutateTarget(fn) {
   }
   renderAdmin(); openPlayerModal(pmId);
 });
+// v12: the tool for players everywhere
+ $("#globalRows").addEventListener("click", (e) => { const b = e.target.closest("[data-coins]"); if (b && globalList[b.dataset.coins]) openCoinModal(globalList[b.dataset.coins]); });
+ $("#coinTake").addEventListener("click", () => changeCoins(-1));
+ $("#coinGive").addEventListener("click", () => changeCoins(1));
+ $("#coinAll").addEventListener("click", () => { if (coinFor) $("#coinAmt").value = Math.max(1, coinFor.coins || 0); });
 if (adminUnlocked) $("#adminNavBtn").classList.remove("hidden");
 
 /* ============================================================
@@ -873,22 +1046,37 @@ function mpResend() {
 function mpUpdateRow(fields) {
   if (sb && mp.code) sb.from("rooms").update(fields).eq("code", mp.code).then(() => refreshServerList());
 }
+// v11: one press is enough. While the answer to "Create server" or "Join" is on its way, the button says so and further
+// presses do nothing. (A server that is asleep takes seconds to fail. Before, every press started one more attempt: a pile
+// of the same error message, or two servers from a double click.)
+let mpWorking = false;
+function mpBusy(sel, label) {
+  const b = $(sel), was = b.textContent;
+  mpWorking = true; b.disabled = true; b.textContent = label;
+  return () => { mpWorking = false; b.disabled = false; b.textContent = was; };
+}
 function createRoom() {
   if (!sb) return toast(libMissing ? offlineWhy("Multiplayer") : "Multiplayer needs your Supabase keys in app.js + the rooms SQL.", 5000);
+  if (mpWorking) return;
+  const done = mpBusy("#mpCreate", "Creating…");
   const code = Array.from({ length:4 }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[rand(0, 30)]).join("");
   const name = activeUser()?.name || "Guest";
   sb.from("rooms").delete().lt("created_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).then(() => {});
   sb.from("rooms").insert({ code, host:name, players:1, status:"lobby" }).then(({ error }) => {
+    done();
     if (error) return toast(/PGRST205|42P01|schema cache/.test((error.code || "") + (error.message || "")) ? "Servers are not set up on this site yet. Site owner: run supabase-setup.sql." : "Could not create server: " + onlineErr(error), 6000);
     joinRoom(code, true);
-  });
+  }, (e) => { done(); toast("Could not create server: " + onlineErr(e), 6000); });
 }
 async function joinRoom(code, isHost = false) {
   code = (code || "").toUpperCase().trim();
   if (!sb) return toast(libMissing ? offlineWhy("Multiplayer") : "Multiplayer needs your Supabase keys in app.js + the rooms SQL.", 5000);
   if (!code) return toast("Enter a server code first.");
   if (!isHost) { // v9: look the code up first — a typo or a full server no longer drops you into an empty room
-    const { rows, error } = await openRooms();
+    if (mpWorking) return;
+    const done = mpBusy("#mpJoinBtn", "Joining…");
+    let rows = [], error = null;
+    try { ({ rows, error } = await openRooms()); } catch (e) { error = e; } finally { done(); }
     if (error) return toast("Could not check that server: " + onlineErr(error), 6000);
     const data = rows.find((r) => r.code === code);
     if (!data) return toast(`No open server with the code ${code} — check it and try again.`);
@@ -1419,7 +1607,7 @@ function goPage(name) {
   if (name === "chess") chessOpen();
   if (name === "profile") renderProfile();
   if (name === "shop") renderShop();
-  if (name === "admin") { renderAdmin(); renderLiveUsers(); renderGlobalPlayers(); adminTimer = setInterval(() => { if (currentPage === "admin") renderLiveUsers(); }, 8000); }
+  if (name === "admin") { renderAdmin(); renderAdminSelf(); renderLiveUsers(); renderGlobalPlayers(); adminTimer = setInterval(() => { if (currentPage === "admin") renderLiveUsers(); }, 8000); }
   if (name === "leaderboard") renderLeaderboard();
   if (name === "multi") {
     renderMultiPage();
@@ -3450,7 +3638,7 @@ function gameBlueLock() {
     const saved = read("sgBLCard", null);
     $("#blBar").innerHTML = "";
     $("#blStage").innerHTML = `<div class="bl-modes" role="group" aria-label="Kind of game">
-      <button type="button" class="bl-mode" data-blmode="match"><b>⚽ Rival Battle</b><small>A real 4-a-side match. First to ${BM.WIN} goals.</small></button>
+      <button type="button" class="bl-mode" data-blmode="match"><b>⚽ Rival Battle</b><small>A real 4-a-side match. First to ${BM.WIN} goals. Three cameras, and you can turn them.</small></button>
       <button type="button" class="bl-mode" data-blmode="duel"><b>🎯 Striker Duel</b><small>Penalties: 5 shots, 5 saves.</small></button></div>
       <div class="game-choice-list bl-cards">${BL_CARDS.map(c =>
       `<button class="game-choice${saved === c.id ? " selected" : ""}" data-bl="${c.id}"><canvas class="bl-face" width="32" height="40" data-face="${c.id}" aria-hidden="true"></canvas>${c.name}<span class="rarity-mini">${c.rarity} TIER</span><br><small class="bl-role" style="color:${c.color}">${c.role}</small><br><small class="bl-desc">${c.desc}</small></button>`).join("")}</div>`;
@@ -3800,11 +3988,18 @@ function gameBlueLock() {
 }
 
 /* ---------- Blue Lock: Rival Battle (v11) ----------
-   The real match: four against four on a small pitch, seen from above in the same chunky pixels as the Striker Duel.
+   The real match: four against four on a small pitch, in the same chunky pixels as the Striker Duel.
+   (v12: the ball and the players have weight, and the pitch is drawn in depth by a camera that can turn all the way round it.)
    You are one player for the whole match (your striker); the other seven think for themselves.
    As in the series, the first team to five goals wins; if nobody gets there, whoever leads when the clock runs out. */
 const BM = { L: 52, W: 32, GH: 3.2, BAR: 2.3, TIME: 150, WIN: 5, DT: 1 / 120,        // pitch 52 x 32 m, half goal width, bar height, seconds, goals to win
-  SHOT: [12.5, 8.5], KEEP: { see: .13, slow: .2, dive: 1, reach: 1.5, stand: 1.1 }, SLIDE: .65 };   // shot speed (m/s: base + per power), the keeper's reactions, how often your slide wins the ball
+  SHOT: [12.5, 8.5], KEEP: { see: .13, slow: .2, dive: 1, reach: 1.5, stand: 1.1 }, SLIDE: .65,     // shot speed (m/s: base + per power), the keeper's reactions, how often your slide wins the ball
+  // v12, the physics. DRAG: how hard the air holds a flying ball back (times its speed squared). ROLL: how grass slows a rolling
+  // ball (a steady part, and a part that grows with its speed). BOUNCE: how much of its height a bounce keeps. CURL: how fast the
+  // spin of a curled shot turns its flight (radians a second).
+  // POST: how near the middle of a post or the bar the ball has to come to hit it (metres). ACC: how hard a player can push off
+  // the grass (m/s²: your striker, who has to answer your thumb at once, and everybody else). NET: how deep the goal is.
+  DRAG: .011, ROLL: [1.1, .42], BOUNCE: .55, CURL: .4, POST: .2, ACC: [38, 28], NET: 1.6 };
 const BM_LEVEL = { "Team Z": .9, "Barou XI": .95, "The Ubers": 1, "PxG": 1.04 };      // how sharp the rival team is
 const BM_TRAIT = {
   isagi: "Spatial Vision: finds the open corner by himself.", bachira: "Dribbler: quick, and very hard to tackle.",
@@ -3822,7 +4017,7 @@ function bmNew(card, rival, rnd = Math.random) {
       cool: 0, safe: 0, down: 0, lunge: 0, tried: false, tk: 0, wait: 0, hold: 0, react: 0, seen: -1, dive: 0, run: 0, kickT: 0 });
   }
   const m = { card, rival, lv, rnd, P, clock: 0, phase: "intro", pt: 0, time: BM.TIME, score: [0, 0], kick: 0, kicks: 0,
-    ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, owner: -1, last: -1, prev: -1, to: -1, toT: 0, shot: false, id: 0, spin: 0 },
+    ball: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, owner: -1, last: -1, prev: -1, to: -1, toT: 0, shot: false, id: 0, spin: 0, curl: 0, hit: 0 },
     charge: 0, charging: false, pShoot: false, pPass: false, call: 0, chase: [-1, -1], restart: null,
     flow: 0, flowT: 0, stats: { goals: 0, flowGoals: 0, assists: 0, steals: 0, shots: 0, team: 0 }, ev: [] };
   bmKickoff(m, 0);
@@ -3834,7 +4029,7 @@ function bmKickoff(m, team) {               // everybody back to his own half; `
   for (const p of m.P) Object.assign(p, { x: p.hx, y: p.hy, vx: 0, vy: 0, fx: p.team ? -1 : 1, fy: 0, cool: 0, safe: 0, down: 0, lunge: 0, dive: 0, tk: 0, wait: .4, hold: .6 });
   const k = m.P[team ? 4 : 0];
   k.x = BM.L / 2 + (team ? .7 : -.7); k.y = BM.W / 2;
-  Object.assign(m.ball, { x: BM.L / 2, y: BM.W / 2, z: 0, vx: 0, vy: 0, vz: 0, owner: k.i, last: k.i, prev: -1, to: -1, shot: false });
+  Object.assign(m.ball, { x: BM.L / 2, y: BM.W / 2, z: 0, vx: 0, vy: 0, vz: 0, owner: k.i, last: k.i, prev: -1, to: -1, shot: false, curl: 0 });
   k.safe = 2.5; m.phase = "intro"; m.pt = 0; m.charge = 0; m.charging = false; m.call = 0;      // (1.3 s of that pass before the whistle)
 }
 function bmLane(m, p, x, y, w) {            // is the straight way from p to (x, y) free of the other team?
@@ -3849,12 +4044,12 @@ function bmLane(m, p, x, y, w) {            // is the straight way from p to (x,
 function bmTake(m, p) {                     // p now has the ball at his feet (or in his gloves)
   const b = m.ball;
   if (b.last !== p.i) { b.prev = b.last; b.last = p.i; }
-  Object.assign(b, { owner: p.i, vz: 0, z: 0, to: -1, shot: false });
+  Object.assign(b, { owner: p.i, vz: 0, z: 0, to: -1, shot: false, curl: 0 });
   p.safe = p.me ? .7 : .35; p.wait = .22 + m.rnd() * .2; p.hold = .7 + m.rnd() * .5;
 }
-function bmKick(m, p, ang, speed, lift, to, shot) {
+function bmKick(m, p, ang, speed, lift, to, shot, curl = 0) {     // curl: spin that bends the flight (radians a second)
   const b = m.ball, cx = Math.cos(ang), cy = Math.sin(ang);
-  Object.assign(b, { owner: -1, x: p.x + cx * .9, y: p.y + cy * .9, z: .12, vx: cx * speed, vy: cy * speed, vz: lift, last: p.i, to, toT: 0, shot, id: ++m.kicks });
+  Object.assign(b, { owner: -1, x: p.x + cx * .9, y: p.y + cy * .9, z: .12, vx: cx * speed, vy: cy * speed, vz: lift, last: p.i, to, toT: 0, shot, curl, id: ++m.kicks });
   p.cool = .32; p.kickT = .25; p.fx = cx; p.fy = cy;
   m.ev.push({ t: shot ? "shot" : "kick", by: p.i });
 }
@@ -3862,16 +4057,33 @@ function bmPass(m, p, q) {                  // along the ground to a team-mate, 
   const d = bmD(p, q), sp = bmClamp(7 + d * .75, 10, 19), t = d / sp * .8;
   bmKick(m, p, Math.atan2(q.y + q.vy * t - p.y, q.x + q.vx * t - p.x), sp, d > 23 ? 4.5 : 0, q.i, false);
 }
-function bmShoot(m, p, power, aim) {        // aim: -1 = the post at the top of the screen, 1 = the bottom one, 0 = the striker picks the side the keeper is not on
+function bmShoot(m, p, power, aim) {        // aim: -1 = the post on the far side of the pitch (y = 0), 1 = the near one, 0 = the striker picks the side the keeper is not on
   const dir = p.team ? -1 : 1, c = m.card, me = p.me, flow = me && m.flowT > 0, k = m.P[p.team ? 3 : 7];
-  let ang = Math.atan2(p.fy, p.fx);
+  const pw = Math.min(1, power), speed = (BM.SHOT[0] + BM.SHOT[1] * pw) * (me ? c.pace * (flow ? 1.05 : 1) : .97);
+  const lift = pw < .5 ? .5 : 1.1 + (pw - .5) * 5 + Math.max(0, power - 1) * 30;
+  let ang = Math.atan2(p.fy, p.fx), curl = 0;
   if (!me || p.fx * dir > .15) {
     const a = Math.abs(aim) > .3 ? Math.sign(aim) * .93 : (k.y > BM.W / 2 ? -1 : 1) * (me ? (c.id === "isagi" ? .92 : .8) : p.role === "st" ? .66 + m.rnd() * .27 : .5 + m.rnd() * .4);
-    ang = Math.atan2(BM.W / 2 + a * (BM.GH - .3) - p.y, (p.team ? 0 : BM.L) - p.x);
+    const tx = (p.team ? 0 : BM.L) - p.x, ty = BM.W / 2 + a * (BM.GH - .3) - p.y;
+    ang = Math.atan2(ty, tx);
+    // v12: a shot at a corner is struck across the ball. It sets off wide of the post and bends back inside it, so it passes
+    // the keeper further out than a straight shot would. You curl it whenever you pick a corner; the others do it now and then.
+    if (power <= 1 && (me ? Math.abs(aim) > .3 : m.rnd() < .4)) {
+      let da = ang - Math.atan2(BM.W / 2 - p.y, tx); da = Math.atan2(Math.sin(da), Math.cos(da));
+      curl = -Math.sign(da) * BM.CURL * (me ? 1 : .6) * Math.min(1, Math.abs(da) * 8);
+      // Where to aim so that it still arrives where it was meant to? Fly a copy of the ball there, and turn the aim by what it misses.
+      const D = Math.hypot(tx, ty), ux = tx / D, uy = ty / D;
+      let a0 = ang;
+      for (let n = 0; n < 3; n++) {
+        const t = { x: Math.cos(a0) * .9, y: Math.sin(a0) * .9, z: .12, vx: Math.cos(a0) * speed, vy: Math.sin(a0) * speed, vz: lift, curl };
+        for (let i = 0; i < 300 && t.x * ux + t.y * uy < D && (t.vx || t.vy); i++) bmFly(t, BM.DT);
+        a0 -= (t.y * ux - t.x * uy) / D;
+      }
+      ang = a0;
+    }
   }
   const wild = (me ? .07 * c.steady * (c.id === "rin" ? .7 : 1) * (flow ? .5 : 1) : .085 / (p.team ? m.lv : 1)) * (power > 1 ? 2.4 : 1);
-  const pw = Math.min(1, power), speed = (BM.SHOT[0] + BM.SHOT[1] * pw) * (me ? c.pace * (flow ? 1.05 : 1) : .97);
-  bmKick(m, p, ang + (m.rnd() + m.rnd() - 1) * wild, speed, pw < .5 ? .5 : 1.1 + (pw - .5) * 5 + Math.max(0, power - 1) * 30, -1, true);
+  bmKick(m, p, ang + (m.rnd() + m.rnd() - 1) * wild, speed, lift, -1, true, curl);
   if (me) m.stats.shots++;
 }
 function bmFlow(m, n) {                     // good things fill the Flow meter; when it is full you play 20 seconds in Flow
@@ -3928,7 +4140,13 @@ function bmRestart(m) {                     // the nearest player of the team (t
   for (const o of m.P) {                                                // the other team gives him five metres
     if (o.team === r.team) continue;
     const dx = o.x - r.x, dy = o.y - r.y, d = Math.hypot(dx, dy);
-    if (d < 5) { o.x = r.x + (d > .1 ? dx / d : cx / cl) * 5; o.y = r.y + (d > .1 ? dy / d : cy / cl) * 5; }
+    if (d < 5) {
+      let nx = r.x + (d > .1 ? dx / d : cx / cl) * 5, ny = r.y + (d > .1 ? dy / d : cy / cl) * 5;
+      // (v12) …but never off the pitch: a man who stood between the ball and the line moves away along the line instead
+      if (ny < .5 || ny > BM.W - .5) { ny = bmClamp(ny, .5, BM.W - .5); nx = r.x + (nx >= r.x ? 1 : -1) * Math.sqrt(Math.max(0, 25 - (ny - r.y) ** 2)); }
+      if (nx < .5 || nx > BM.L - .5) { nx = bmClamp(nx, .5, BM.L - .5); ny = bmClamp(r.y + (ny >= r.y ? 1 : -1) * Math.sqrt(Math.max(0, 25 - (nx - r.x) ** 2)), .5, BM.W - .5); }
+      o.x = nx; o.y = ny;
+    }
   }
   Object.assign(m.ball, { x: r.x, y: r.y, vx: 0, vy: 0 });
   bmTake(m, taker); taker.safe = 1.1; taker.wait = .4; taker.hold = .5;
@@ -4041,6 +4259,56 @@ function bmThink(m, p, dt) {                // an outfield computer player's min
   tx += Math.sin(m.clock * .7 + p.i * 2.1) * 1.5; ty += Math.cos(m.clock * .6 + p.i * 1.7) * 1.5;
   return [bmClamp(tx, p.role === "bk" ? Math.min(ogx + dir * 7, ogx + dir * 30) : 4, p.role === "bk" ? Math.max(ogx + dir * 7, ogx + dir * 30) : BM.L - 4), bmClamp(ty, 3, BM.W - 3), .9];
 }
+function bmFly(b, dt) {                     // v12: one step of a ball that nobody has: the air, its spin, landing, rolling. Says true when it bounced hard.
+  let hard = false;
+  if (b.z > 0 || b.vz !== 0) {              // in the air: the faster it flies the harder the air holds it back, and spin bends its way
+    const k = BM.DRAG * Math.hypot(b.vx, b.vy, b.vz) * dt;
+    b.vx -= b.vx * k; b.vy -= b.vy * k; b.vz -= b.vz * k;
+    if (b.curl) { const w = b.curl * dt, vx = b.vx; b.vx -= b.vy * w; b.vy += vx * w; }
+    b.vz -= 9.8 * dt;
+  }
+  b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+  if (b.z <= 0) {                           // it lands: a bounce keeps part of the height, costs a little pace and most of the spin
+    b.z = 0;
+    if (b.vz < -1.3) { hard = b.vz < -3.5; b.vz *= -BM.BOUNCE; b.vx *= .84; b.vy *= .84; b.curl *= .4; }
+    else b.vz = 0;
+  }
+  if (b.z === 0 && b.vz === 0) {            // rolling: the grass slows it steadily, and it comes to rest
+    const v = Math.hypot(b.vx, b.vy);
+    if (v > 0) { const nv = Math.max(0, v - (BM.ROLL[0] + BM.ROLL[1] * v) * dt); b.vx *= nv / v; b.vy *= nv / v; }
+    b.curl = 0;
+  }
+  return hard;
+}
+function bmFrame(m, px, py, pz) {           // v12: posts and bar are solid. (px, py, pz) = where the ball was one step ago. It comes back off the woodwork, or goes in off it.
+  const b = m.ball, cy = BM.W / 2, R = BM.POST, gx = b.x < BM.L / 2 ? 0 : BM.L;
+  if (b.hit > 0) b.hit -= BM.DT;
+  if (Math.abs(b.x - gx) > 1.5 && Math.abs(px - gx) > 1.5) return;
+  const sx = b.x - px, sy = b.y - py, sz = b.z - pz;
+  let h = null;
+  for (const s of [-1, 1]) {                // the two posts stand upright, from the grass to the bar: the nearest the ball came to one on this step
+    const qy = cy + s * BM.GH, l2 = sx * sx + sy * sy, t = l2 > 0 ? bmClamp(((gx - px) * sx + (qy - py) * sy) / l2, 0, 1) : 1;
+    const hx = px + sx * t, hy = py + sy * t, hz = pz + sz * t, d = Math.hypot(hx - gx, hy - qy);
+    if (d < R && hz < BM.BAR + R && (!h || d < h.d)) h = { d, x: gx, y: qy, z: hz, nx: (hx - gx) / (d || 1), ny: (hy - qy) / (d || 1), nz: 0 };
+  }
+  if (!h) {                                 // the bar lies level, from post to post
+    const l2 = sx * sx + sz * sz, t = l2 > 0 ? bmClamp(((gx - px) * sx + (BM.BAR - pz) * sz) / l2, 0, 1) : 1;
+    const hx = px + sx * t, hy = py + sy * t, hz = pz + sz * t, d = Math.hypot(hx - gx, hz - BM.BAR);
+    if (d < R && Math.abs(hy - cy) < BM.GH + R) h = { d, bar: true, x: gx, y: hy, z: BM.BAR, nx: (hx - gx) / (d || 1), ny: 0, nz: (hz - BM.BAR) / (d || 1) };
+  }
+  if (!h) return;
+  if (h.d < 1e-6) {                         // dead centre: it comes straight back the way it came
+    const l = Math.hypot(sx, h.bar ? 0 : sy, h.bar ? sz : 0) || 1;
+    h.nx = -sx / l; h.ny = h.bar ? 0 : -sy / l; h.nz = h.bar ? -sz / l : 0;
+  }
+  const vn = b.vx * h.nx + b.vy * h.ny + b.vz * h.nz;
+  if (vn >= 0) return;                      // it is on its way off the wood already (the step after a hit starts on the surface): let it go
+  b.x = h.x + h.nx * R; b.y = h.y + h.ny * R; b.z = Math.max(0, h.z + h.nz * R);        // put it on the surface of the wood…
+  { const k = 1.5 * vn; b.vx -= k * h.nx; b.vy -= k * h.ny; b.vz -= k * h.nz; }            // …and turn its speed round the way a hard round bar does (half the bounce is lost)
+  b.vy += (m.rnd() - .5) * 1.2; b.curl *= -.3; b.shot = false; b.to = -1;
+  if (b.hit <= 0) m.ev.push({ t: "post", bar: !!h.bar });
+  b.hit = .2;
+}
 function bmStep(m, inp, dt) {               // one small step of the whole match; inp = { mx, my, pass, shoot } from the player
   const P = m.P, b = m.ball, cy = BM.W / 2;
   m.pt += dt; m.clock += dt;
@@ -4051,7 +4319,15 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
   if (m.phase === "intro") { if (m.pt >= 1.3) { m.phase = "play"; m.ev.push({ t: "whistle" }); } m.pShoot = inp.shoot; m.pPass = inp.pass; return; }
   if (m.phase === "goal") {                 // the ball rolls into the net, everybody stops; then the next kick-off, or full time
     for (const p of P) { p.vx *= 1 - Math.min(1, dt * 5); p.vy *= 1 - Math.min(1, dt * 5); p.x += p.vx * dt; p.y += p.vy * dt; }
-    b.vx *= 1 - Math.min(1, dt * 6); b.vy *= 1 - Math.min(1, dt * 6); b.x = bmClamp(b.x + b.vx * dt, -1.6, BM.L + 1.6); b.y += b.vy * dt; b.z = Math.max(0, b.z + (b.vz -= 9.8 * dt) * dt);
+    {                                       // v12: the net catches the ball: it takes the pace out of it, and the ball drops and lies still
+      const gx = b.x < BM.L / 2 ? 0 : BM.L, s = gx ? 1 : -1, slow = 1 - Math.min(1, dt * 2.5);
+      b.vz -= 9.8 * dt; b.vx *= slow; b.vy *= slow; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if ((b.x - gx) * s > BM.NET) { b.x = gx + s * BM.NET; b.vx *= -.12; b.vy *= .5; b.vz *= .6; }                          // the back of the net
+      if ((b.x - gx) * s < .1) { b.x = gx + s * .1; if (b.vx * s < 0) b.vx *= -.3; }                                          // it does not come out again
+      if (Math.abs(b.y - cy) > BM.GH - .15) { b.y = cy + Math.sign(b.y - cy) * (BM.GH - .15); b.vy *= -.12; b.vx *= .5; }     // the side netting
+      if (b.z > BM.BAR - .15) { b.z = BM.BAR - .15; if (b.vz > 0) b.vz *= -.12; }                                             // the roof of the net
+      if (b.z <= 0) { b.z = 0; b.vz = b.vz < -1.5 ? -b.vz * .35 : 0; }
+    }
     if (m.pt >= 2.4) { if (Math.max(m.score[0], m.score[1]) >= BM.WIN || m.time <= 0) { m.phase = "full"; m.pt = 0; m.ev.push({ t: "full" }); } else bmKickoff(m, m.kick); }
     return;
   }
@@ -4105,9 +4381,12 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
       }
       if (p.lunge <= 0 && b.owner !== p.i) p.down = .45;                  // a slide that misses costs time: he has to get up again
     } else {
-      const k = Math.min(1, dt * (p.down > 0 ? 12 : p.dive > 0 ? 20 : 9));
       if (p.down > 0) { wx = wy = 0; }
-      p.vx += (wx * top - p.vx) * k; p.vy += (wy * top - p.vy) * k;
+      if (p.down > 0 || p.dive > 0) { const k = Math.min(1, dt * (p.down > 0 ? 12 : 20)); p.vx += (wx * top - p.vx) * k; p.vy += (wy * top - p.vy) * k; }
+      else {                                // v12: a body has weight. He pushes off the grass, and needs a moment to stop or to turn round
+        const dvx = wx * top - p.vx, dvy = wy * top - p.vy, dv = Math.hypot(dvx, dvy);
+        if (dv > 0) { const st = Math.min(dv, (p.me ? BM.ACC[0] : BM.ACC[1] * (p.role === "gk" ? 1.4 : 1)) * dt); p.vx += dvx / dv * st; p.vy += dvy / dv * st; }
+      }
     }
     p.x = bmClamp(p.x + p.vx * dt, -2, BM.L + 2); p.y = bmClamp(p.y + p.vy * dt, -1.5, BM.W + 1.5);
     const v = Math.hypot(p.vx, p.vy);
@@ -4118,7 +4397,11 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
   }
   for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {          // nobody stands inside anybody else
     const a = P[i], c = P[j], dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy);
-    if (d < .7 && d > .001) { const k = (.7 - d) / d / 2; a.x -= dx * k; a.y -= dy * k; c.x += dx * k; c.y += dy * k; }
+    if (d < .7 && d > .001) {
+      const k = (.7 - d) / d / 2; a.x -= dx * k; a.y -= dy * k; c.x += dx * k; c.y += dy * k;
+      const nx = dx / d, ny = dy / d, rv = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;       // v12: shoulder to shoulder. Running into each other costs both of them speed
+      if (rv < 0 && a.lunge <= 0 && c.lunge <= 0) { const j = rv * .3; a.vx += j * nx; a.vy += j * ny; c.vx -= j * nx; c.vy -= j * ny; }
+    }
   }
   if (b.owner >= 0 && P[b.owner].role === "gk") {                     // a keeper with the ball in his hands is left alone: the other team steps back
     const k = P[b.owner];
@@ -4139,14 +4422,14 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
     return;
   }
   if (b.owner >= 0) {
-    const o = P[b.owner], gk = o.role === "gk", d = gk ? .35 : .72 + .2 * Math.sin(o.run * 5), k = Math.min(1, dt * 20);
+    const o = P[b.owner], gk = o.role === "gk", k = Math.min(1, dt * 18);
+    const d = gk ? .35 : .72 + .2 * Math.sin(o.run * 5) + Math.min(.3, Math.hypot(o.vx, o.vy) * .045);        // (v12) the faster he runs, the further ahead he knocks it
     b.x += (o.x + o.fx * d - b.x) * k; b.y += (o.y + o.fy * d - b.y) * k; b.z = gk ? .9 : 0; b.vx = o.vx; b.vy = o.vy; b.vz = 0;
     b.spin += Math.hypot(o.vx, o.vy) * dt * 2.2;
   } else {
-    b.vz -= 9.8 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-    if (b.z <= 0) { b.z = 0; if (b.vz < -1.5) { b.vz *= -.5; b.vx *= .82; b.vy *= .82; } else b.vz = 0; }
-    const fr = Math.exp(-(b.z > 0 ? .12 : .62) * dt); b.vx *= fr; b.vy *= fr;
-    if (b.z === 0 && Math.hypot(b.vx, b.vy) < .25) b.vx = b.vy = 0;
+    const px = b.x, py = b.y, pz = b.z;
+    if (bmFly(b, dt)) m.ev.push({ t: "bounce" });
+    bmFrame(m, px, py, pz);
     b.spin += Math.hypot(b.vx, b.vy) * dt * 2.2;
     let who = null, wd = 1e9;                                           // who gets to it first
     for (const p of P) {
@@ -4163,7 +4446,12 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
         m.ev.push({ t: "save", by: p.i, punch: true, on: from.i });
       } else if (!gk && v > 18 && b.to !== p.i && p.lunge <= 0 && !(p.me && m.card.id === "nagi")) {       // too fast to control: it bounces off him
         if (b.last !== p.i) { b.prev = b.last; b.last = p.i; }
-        b.vx *= -.25; b.vy = b.vy * -.25 + (m.rnd() - .5) * 3; b.shot = false; b.to = -1; p.cool = .3;
+        {                                   // v12: it comes off his body the way it hit it, with most of the pace gone, and pops up
+          const far = wd > .05, nx = far ? (b.x - p.x) / wd : -Math.sign(b.vx || 1), ny = far ? (b.y - p.y) / wd : 0, vn = (b.vx - p.vx) * nx + (b.vy - p.vy) * ny;
+          if (vn < 0) { b.vx -= 1.35 * vn * nx; b.vy -= 1.35 * vn * ny; }
+          b.vx = b.vx * .5 + p.vx * .3; b.vy = b.vy * .5 + p.vy * .3 + (m.rnd() - .5) * 2; b.vz = 1 + m.rnd() * 2.5; b.curl = 0;
+        }
+        b.shot = false; b.to = -1; p.cool = .3;
         m.ev.push({ t: "block", by: p.i });
       } else {
         if (wasShot && gk) m.ev.push({ t: "save", by: p.i, on: from.i });
@@ -4176,8 +4464,7 @@ function bmStep(m, inp, dt) {               // one small step of the whole match
   // over a line?
   if (b.x < 0 || b.x > BM.L) {
     const left = b.x < 0, dy = Math.abs(b.y - cy);
-    if (dy < BM.GH - .12 && b.z < BM.BAR) bmGoal(m, left ? 1 : 0);
-    else if (b.owner < 0 && dy < BM.GH + .14 && b.z < BM.BAR + .2) { b.x = left ? .05 : BM.L - .05; b.vx *= -.45; b.shot = false; m.ev.push({ t: "post" }); }      // post or bar: back into play
+    if (dy < BM.GH && b.z < BM.BAR) bmGoal(m, left ? 1 : 0);            // between the posts and under the bar (a ball that touches the woodwork has been sent back by bmFrame)
     else bmOut(m, left ? "end0" : "end1");
   } else if (b.y < 0 || b.y > BM.W) bmOut(m, "side");
   if (m.phase === "play" && (m.time -= dt) <= 0) { m.time = 0; m.phase = "full"; m.pt = 0; m.ev.push({ t: "full" }); }
@@ -4189,9 +4476,9 @@ function bmCoins(m) {                       // what the match is worth: your own
 }
 
 /* --- match screen: the pixel picture, the sounds and the controls around the core above --- */
-function bmFigure(g, x, y, L, o) {          // a small player (about 13 px tall); x, y = the spot between his feet
+function bmFigure(g, x, y, L, o, k = 1) {   // a small player (about 13 px tall at k = 1; k makes him bigger or smaller); x, y = the spot between his feet
   // o: face 0 right · 1 towards you · 2 left · 3 away · step 0-3 (running) or -1 · pose "" | "flat" (sliding, diving, on the ground) | "cheer" | "kick" · s = -1 | 1 (which way he lies)
-  const R = [], r = (x0, y0, w, h, col) => R.push([x + x0, y + y0, w, h, col]), ink = "#0a0f1e", hand = L.gloves || L.skin;
+  const R = [], r = (x0, y0, w, h, col) => R.push([x + x0 * k, y + y0 * k, w * k, h * k, col]), ink = "#0a0f1e", hand = L.gloves || L.skin;
   if (o.pose === "flat") {
     const s = o.s || 1, hx = (a, w) => (s > 0 ? a : -a - w + 1);
     r(hx(-7, 1), -3, 1, 2, L.boots); r(hx(-6, 4), -3, 4, 2, L.socks); r(hx(-2, 1), -4, 1, 3, L.shorts); r(hx(-1, 4), -4, 4, 3, L.kit);
@@ -4233,26 +4520,37 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
   sheet.width = 256; sheet.height = 160;
   const g = sheet.getContext("2d"), rawRect = g.fillRect.bind(g);
   g.fillRect = (x, y, w, h) => { const x0 = Math.round(x), y0 = Math.round(y); rawRect(x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0); };   // snap everything to whole pixels
-  const touch = matchMedia("(pointer:coarse)").matches, SX = 7, SY = 4.3, SZ = 5.5, TOP = 9;               // pixels per metre: across, up the screen, height above the grass (the whole width of the pitch is always in the picture)
+  const touch = matchMedia("(pointer:coarse)").matches, TOP = 9, FOC = 236, CX = 128, CY = 86;       // the score bar is 9 px high; the lens (a spot 1 m away and 1 m to the side is FOC pixels from the middle of the picture)
   const mates = BL_CARDS.filter((c) => c !== card), short = (c) => c.name.split(" ").slice(-1)[0];
   const [ra, rb] = BL_TEAMS[rival] || BL_TEAMS["Team Z"], rivalKit = rival === "PxG" ? Object.assign(blRivalLook(rival), { kit: rb, socks: rb, kit2: ra, shorts: ra }) : blRivalLook(rival);
   const looks = [blLook(card), blLook(mates[0]), blLook(mates[1]), blLook(mates[2], true), rivalKit, rivalKit, rivalKit, blRivalLook(rival, true)];
   const names = [short(card), short(mates[0]), short(mates[1]), short(mates[2]), rival, rival, rival, rival];
   const crowd = blCrowdArt(), keys = {}, pad = { x: 0, y: 0, pass: false, shoot: false };
-  const cam = { x: 54, y: -11 }, inp = { mx: 0, my: 0, pass: false, shoot: false };
+  // v12, the camera. It looks at a spot on the pitch (fx, fy) from `dist` metres away, turned by `yaw` and tilted down by `tilt`.
+  // Three ways of following the match; on top of each the player can turn it as far round as he likes (`turn`).
+  const CAMS = [["tv", "TV"], ["striker", "STRIKER"], ["sky", "SKY"]], camName = () => CAMS.find((c) => c[0] === cam.mode)[1];
+  const cam = { mode: CAMS.some((c) => c[0] === read("sgBLCam", "tv")) ? read("sgBLCam", "tv") : "tv", turn: 0, turning: 0, spin: 0, ctrl: -Math.PI / 2,
+    yaw: -Math.PI / 2 - (settings.motion ? 1 : 0), tilt: settings.motion ? .95 : .5, dist: settings.motion ? 56 : 30, fx: BM.L / 2, fy: BM.W / 2 };      // it starts high above the pitch and swoops in for the kick-off
+  const inp = { mx: 0, my: 0, pass: false, shoot: false }, wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  let trail = [], scorer = -1;
   let raf = 0, last = 0, acc = 0, scale = 0, clock = 0, paused = false, done = false, stopped = false;
   let banner = null, cheer = 0, shake = 0, netT = [9, 9], sparks = [], tip = "", lastHud = "";
   const abort = new AbortController(), sig = { signal: abort.signal };
 
-  cv.setAttribute("aria-label", "Blue Lock rival battle: a four-a-side football match seen from above. Arrow keys or W A S D move your striker, SPACE shoots or tackles, SHIFT passes.");
+  cv.setAttribute("aria-label", "Blue Lock rival battle: a four-a-side football match. Arrow keys or W A S D move your striker, SPACE shoots or tackles, SHIFT passes. Z and X turn the camera round the pitch, C changes the camera.");
   $m("#blRound").textContent = `RIVAL BATTLE · FIRST TO ${BM.WIN}`;
   $m("#blHelp").textContent = touch
-    ? "Hold SHOOT to load a shot and let go — run up or down as you let go to pick that corner. PASS goes to the team-mate you are running towards."
-    : "Run: arrow keys or W A S D. SPACE: hold to load a shot and let go — hold ↑ or ↓ as you let go to pick that corner. Without the ball SPACE is a sliding tackle (from the front or the side). SHIFT or E: pass to the team-mate you are running towards; without the ball it calls for a pass. P: pause.";
+    ? "Hold SHOOT to load a shot and let go. Steer towards a corner of the goal as you let go and the shot bends into it. PASS goes to the team-mate you are running towards. Drag the pitch, or press ⟲ ⟳, to turn the camera."
+    : "Run: arrow keys or W A S D. SPACE: hold to load a shot and let go — steer towards a corner of the goal as you let go and the shot bends into it. Without the ball SPACE is a sliding tackle (from the front or the side). SHIFT or E: pass to the team-mate you are running towards; without the ball it calls for a pass. Camera: Z and X turn it (or drag the pitch), C changes it. P: pause.";
   const padEl = document.createElement("div");
   padEl.className = "bm-pad" + (touch ? "" : " hidden");
   padEl.innerHTML = `<div class="bm-stick" id="bmStick" aria-label="Run"><i></i></div><div class="bm-btns"><button type="button" class="bm-btn" id="bmPass">PASS</button><button type="button" class="bm-btn bm-shoot" id="bmShoot">SHOOT</button></div>`;
   cv.after(padEl);
+  // v12: the camera buttons, between the pitch and the pad
+  const camEl = document.createElement("div");
+  camEl.className = "bm-cam";
+  camEl.innerHTML = `<button type="button" class="bm-cb" id="bmTurnL" aria-label="Turn the camera to the left">⟲</button><button type="button" class="bm-cb bm-cmode" id="bmCam" aria-label="Change the camera">CAMERA: ${camName()}</button><button type="button" class="bm-cb" id="bmTurnR" aria-label="Turn the camera to the right">⟳</button>`;
+  cv.after(camEl);
 
   function hud() {
     const t = Math.ceil(m.time), txt = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`, key = [txt, m.score, m.flow, m.flowT > 0, m.ball.owner === 0].join("|");
@@ -4277,14 +4575,15 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
       }
       else if (e.t === "save") {
         Sound.play(220, .1, "triangle", .06);
-        if (m.P[e.by].team === 1) { say(e.punch ? "PUNCHED!" : "SAVED!", "#fb7185", "", .9); if (e.on === 0) log(`<span class="bl-miss">${e.feet ? "The keeper dived at your feet." : e.punch ? "Pushed away — the ball is still in play!" : "Saved. Shoot from closer, or pick a corner with ↑ / ↓."}</span>`); }
+        if (m.P[e.by].team === 1) { say(e.punch ? "PUNCHED!" : "SAVED!", "#fb7185", "", .9); if (e.on === 0) log(`<span class="bl-miss">${e.feet ? "The keeper dived at your feet." : e.punch ? "Pushed away — the ball is still in play!" : "Saved. Shoot from closer, or steer towards a corner of the goal as you let go."}</span>`); }
         else say("SAVE!", "#67e8f9", "", .9);
       }
-      else if (e.t === "post") { Sound.play(880, .16, "triangle", .05); say("POST!", "#fde047", "", .9); shake = .5; }
+      else if (e.t === "post") { Sound.play(e.bar ? 740 : 880, .16, "triangle", .05); say(e.bar ? "BAR!" : "POST!", "#fde047", "", .9); shake = .5; }
+      else if (e.t === "bounce") Sound.play(110, .04, "sine", .03);
       else if (e.t === "out") say(e.name, "#e2e8f0", e.team === 0 ? "YOUR BALL" : rival.toUpperCase(), .9);
       else if (e.t === "flow") { Sound.play(660, .1); setTimeout(() => Sound.play(990, .16), 100); say("FLOW STATE!", "#22d3ee", "FASTER · STEADIER · GOALS PAY x1.5", 1.6); log('<span class="bl-save">FLOW STATE: 20 seconds of your best football.</span>'); }
       else if (e.t === "goal") {
-        netT[e.team ? 0 : 1] = 0; shake = 1;
+        netT[e.team ? 0 : 1] = 0; shake = 1; scorer = e.by;
         const who = e.by >= 0 ? names[e.by] : "";
         if (e.team === 0) {
           Sound.win(); cheer = 1;
@@ -4303,101 +4602,214 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
   function finish() {
     done = true;
     const c = bmCoins(m), s = m.stats, total = c.earned + c.bonus;
-    $m("#blRound").textContent = "FULL TIME"; $m("#blHelp").textContent = ""; padEl.classList.add("hidden");
+    $m("#blRound").textContent = "FULL TIME"; $m("#blHelp").textContent = ""; padEl.classList.add("hidden"); camEl.classList.add("hidden");
     log(`<b>Full time:</b> ${m.score[0]}–${m.score[1]} — ${c.win ? "🏆 YOU WIN vs " + escapeHTML(rival) + " (+" + c.bonus + " bonus)" : c.draw ? "🤝 Draw (+" + c.bonus + ")" : "💀 " + escapeHTML(rival) + " win"} · your goals ${s.goals}, assists ${s.assists}, tackles won ${s.steals}.`);
     recordScore("bluelock", total, `Match ${m.score[0]}-${m.score[1]} ${c.win ? "W" : c.draw ? "D" : "L"} vs ${rival} · ${s.goals}G as ${short(card)}`, () => gameBlueLock());
   }
 
-  /* ----- drawing ----- */
-  const X = (x) => Math.round(x * SX - cam.x), Y = (y, z = 0) => Math.round(TOP + y * SY - cam.y - z * SZ);
-  function pitch() {
-    g.fillStyle = "#1c5a2b"; g.fillRect(0, TOP, 256, 151);                                   // the ground round the pitch
-    const y0 = Y(0), y1 = Y(BM.W);
-    for (let s = 0; s < BM.L / 4; s++) { g.fillStyle = s & 1 ? "#2f8f41" : "#287f39"; g.fillRect(X(s * 4), y0, 28, y1 - y0); }
-    // the crowd and the boards behind the far touchline
-    const top = y0 - 5, off = ((Math.round(cam.x) % 256) + 256) % 256;
-    // (rows 42-56 of the stands: people only, no banner - half a line of writing under the score bar looked like a fault; two spare rows so a jumping crowd leaves no gap)
-    for (let c = 0; c < 256; c += 8) {
-      const sx = (c + off) % 256, w = Math.min(8, 256 - sx), y = top - 12 - (cheer > .05 && settings.motion ? Math.round(Math.abs(Math.sin(clock * 11 + c * .7)) * cheer * 2) : 0);
-      g.drawImage(crowd, sx, 42, w, 14, c, y, w, 14);
-      if (w < 8) g.drawImage(crowd, 0, 42, 8 - w, 14, c + w, y, 8 - w, 14);                    // the stands go round: a strip that runs off the right end of the painting carries on at its left end
+  /* ----- drawing (v12): the pitch in depth, seen by a camera that can stand anywhere round it -----
+     Everything on the pitch is painted pixel by pixel into one small picture (256 x 160), which is then blown up in
+     whole-number steps, so every pixel stays a sharp square. Grass, lines and stands are found by following each pixel's
+     line of sight to the ground or to a wall. Goals, players and the ball are put on top, the far ones first. */
+  const img = g.createImageData(256, 160), px = new Uint32Array(img.data.buffer), crowdPx = new Uint32Array(crowd.getContext("2d").getImageData(0, 0, 256, 64).data.buffer);
+  const inks = {}, col = (s) => inks[s] || (inks[s] = (() => { const n = parseInt(s.slice(1), 16); return (0xff000000 | (n & 255) << 16 | (n & 0xff00) | n >>> 16) >>> 0; })());
+  const pen = { c: 0, set fillStyle(s) { this.c = col(s); }, fillRect(x, y, w, h) {       // a brush that paints whole pixels into the picture (bmFigure draws with it)
+    let x0 = Math.round(x), y0 = Math.round(y), x1 = Math.round(x + w), y1 = Math.round(y + h);
+    if (x0 < 0) x0 = 0; if (y0 < TOP) y0 = TOP; if (x1 > 256) x1 = 256; if (y1 > 160) y1 = 160;
+    for (let yy = y0; yy < y1; yy++) { let o = yy * 256 + x0; for (let xx = x0; xx < x1; xx++) px[o++] = this.c; }
+  } };
+  const box = (x, y, w, h, c) => { pen.c = c; pen.fillRect(x, y, w, h); };
+  const tint = (x, y, c, a) => {             // one pixel, mixed with what is under it (a = how much of the new colour)
+    if (x < 0 || x > 255 || y < TOP || y > 159) return;
+    const o = y * 256 + x, d = px[o], i = 1 - a;
+    px[o] = (0xff000000 | ((d >>> 16 & 255) * i + (c >>> 16 & 255) * a) << 16 | ((d >>> 8 & 255) * i + (c >>> 8 & 255) * a) << 8 | ((d & 255) * i + (c & 255) * a)) >>> 0;
+  };
+  const V = {};                              // the camera for this frame: where it stands (c) and its directions (f forward, r to the right, u up; h = forward along the ground)
+  let jx = 0, jy = 0, edge = [], cost = 0;   // the picture shakes after a goal; what is pointed to at the edges; how long a picture takes to paint (ms)
+  function camSet() {
+    const ch = Math.cos(cam.yaw), sh = Math.sin(cam.yaw), ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt);
+    V.hx = ch; V.hy = sh; V.rx = -sh; V.ry = ch;
+    V.fx = ct * ch; V.fy = ct * sh; V.fz = -st; V.ux = st * ch; V.uy = st * sh; V.uz = ct;
+    V.cx = cam.fx - cam.dist * ct * ch; V.cy = cam.fy - cam.dist * ct * sh; V.cz = Math.max(1.5, cam.dist * st);
+  }
+  function proj(x, y, z = 0) {               // a spot in the stadium → where it is in the picture (s = pixels to the metre there); nothing when it is behind the camera
+    const dx = x - V.cx, dy = y - V.cy, dz = z - V.cz, d = dx * V.fx + dy * V.fy + dz * V.fz;
+    if (d < .7) return null;
+    return { x: CX + jx + FOC * (dx * V.rx + dy * V.ry) / d, y: CY + jy - FOC * (dx * V.ux + dy * V.uy + dz * V.uz) / d, d, s: FOC / d };
+  }
+  const WALL = 4, STAND = 9, WX0 = -WALL, WX1 = BM.L + WALL, WY0 = -WALL, WY1 = BM.W + WALL;     // the stands: 4 m behind the lines, 9 m high
+  const K = { g1: col("#2f8f41"), g2: col("#287f39"), g1b: col("#37a04c"), g2b: col("#236f36"), off: col("#1c5a2b"), track: col("#39415a"), line: col("#e9f5e9"),
+    board: col("#0d47a1"), boardInk: col("#e8f1ff"), sky0: col("#111c40"), sky1: col("#0a1230"), sky2: col("#050a1c"), star: col("#9fb0e6"), out: col("#03060d"),
+    ink: col("#0a0f1e"), white: col("#f7f9ff"), net: col("#e9f1ff"), wood: col("#f4f7ff"), black: col("#000000") };
+  function wallAt(dx, dy, dz) {              // a line of sight that does not end on the grass: the stands, or the night sky above them
+    let t = 1e9, side = 0, k;
+    if (dx > 1e-6) { k = (WX1 - V.cx) / dx; if (k > 0) { t = k; side = 1; } } else if (dx < -1e-6) { k = (WX0 - V.cx) / dx; if (k > 0) { t = k; side = 2; } }
+    if (dy > 1e-6) { k = (WY1 - V.cy) / dy; if (k > 0 && k < t) { t = k; side = 3; } } else if (dy < -1e-6) { k = (WY0 - V.cy) / dy; if (k > 0 && k < t) { t = k; side = 4; } }
+    if (side) {                              // (a stand the camera itself is standing in is never met: only the far side of each wall is looked for)
+      const x = V.cx + dx * t, y = V.cy + dy * t, z = V.cz + dz * t;
+      if ((side < 3 ? y > WY0 - .01 && y < WY1 + .01 : x > WX0 - .01 && x < WX1 + .01) && z <= STAND) {
+        if (z < 0) return K.out;
+        const u = (side === 1 ? y : side === 2 ? -y : side === 3 ? -x : x) + side * 9.5 + 200;      // along the wall, from left to right as you look at it
+        if (z < 1) { const q = u % 6.86; return z > .3 && z < .72 && ((q > .85 && q < 2.15) || (q > 2.43 && q < 2.86)) ? K.boardInk : K.board; }      // the boards along the front
+        let v = STAND - z;
+        if (cheer > .05 && settings.motion) v += Math.abs(Math.sin(clock * 11 + Math.floor(u * .875) * .7)) * cheer * .28;       // a goal: the crowd is on its feet
+        return crowdPx[((v * 7 | 0) & 63) * 256 + ((u * 7 | 0) & 255)];
+      }
     }
-    g.fillStyle = "#0d47a1"; g.fillRect(0, top, 256, 4); g.fillStyle = "#e8f1ff"; for (let x = -(off % 48); x < 256; x += 48) { g.fillRect(x + 6, top + 1, 9, 2); g.fillRect(x + 17, top + 1, 3, 2); }
-    g.fillStyle = "#e9f5e9";
-    const line = (xa, ya, xb, yb) => g.fillRect(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa) + 1, Math.abs(yb - ya) + 1);
-    line(X(0), y0, X(BM.L), y0); line(X(0), y1, X(BM.L), y1); line(X(0), y0, X(0), y1); line(X(BM.L), y0, X(BM.L), y1); line(X(BM.L / 2), y0, X(BM.L / 2), y1);
-    for (let a = 0; a < 40; a++) g.fillRect(X(BM.L / 2 + Math.cos(a / 40 * 6.2832) * 4.5), Y(BM.W / 2 + Math.sin(a / 40 * 6.2832) * 4.5), 1, 1);
-    g.fillRect(X(BM.L / 2) - 1, Y(BM.W / 2) - 1, 3, 2);
-    for (const [gx, d] of [[0, 1], [BM.L, -1]]) {                                             // the two areas
-      for (const [dep, half] of [[9.5, 9], [3.5, 5]]) { line(X(gx), Y(BM.W / 2 - half), X(gx + d * dep), Y(BM.W / 2 - half)); line(X(gx), Y(BM.W / 2 + half), X(gx + d * dep), Y(BM.W / 2 + half)); line(X(gx + d * dep), Y(BM.W / 2 - half), X(gx + d * dep), Y(BM.W / 2 + half)); }
-      g.fillRect(X(gx + d * 7), Y(BM.W / 2), 2, 1);
+    const el = dz / (Math.hypot(dx, dy) || 1e-6);     // how steeply the line of sight climbs
+    if (el < 0) return K.out;
+    const a = Math.atan2(dy, dx) * 236 | 0, e = el * 236 | 0;
+    if ((((a * 73856093) ^ (e * 19349663)) >>> 0) % 421 === 0) return K.star;      // stars keep their place in the sky, so they wheel when the camera turns
+    return el < .2 ? K.sky0 : el < .45 ? K.sky1 : K.sky2;
+  }
+  function scene() {                         // the ground and whatever stands round it
+    const L = BM.L, W = BM.W, cy = W / 2, cxs = CX + jx, cys = CY + jy, sdx = V.rx / FOC, sdy = V.ry / FOC;
+    for (let sy = TOP; sy < 160; sy++) {
+      const ys = (cys - sy) / FOC, b0x = V.fx + ys * V.ux, b0y = V.fy + ys * V.uy, dz = V.fz + ys * V.uz;
+      let dx = b0x - cxs * sdx, dy = b0y - cxs * sdy, o = sy * 256;
+      if (dz > -1e-3) { for (let sx = 0; sx < 256; sx++, dx += sdx, dy += sdy) px[o++] = wallAt(dx, dy, dz); continue; }
+      const t = -V.cz / dz, ax = t * sdx, ay = t * sdy;                   // one pixel to the right is this far along the ground…
+      const ys2 = ys - 1 / FOC, t2 = -V.cz / (V.fz + ys2 * V.uz), rdx = t2 * (V.fx + ys2 * V.ux) - t * b0x, rdy = t2 * (V.fy + ys2 * V.uy) - t * b0y;      // …and one row down is this far
+      // A line is 20 cm wide, and never thinner than a pixel, however far away it is (or it would flicker in and out).
+      const wx = Math.max(.1, .55 * Math.max(Math.abs(ax), Math.abs(rdx))), wy = Math.max(.1, .55 * Math.max(Math.abs(ay), Math.abs(rdy)));
+      const near = Math.max(Math.abs(ax), Math.abs(ay), Math.abs(rdx), Math.abs(rdy)) < .3;
+      let gx = V.cx + t * dx, gy = V.cy + t * dy;
+      for (let sx = 0; sx < 256; sx++, gx += ax, gy += ay, dx += sdx, dy += sdy, o++) {
+        if (gx < WX0 || gx > WX1 || gy < WY0 || gy > WY1) { px[o] = wallAt(dx, dy, dz); continue; }
+        if (gx < -wx || gx > L + wx || gy < -wy || gy > W + wy) { px[o] = gx < WX0 + 1.2 || gx > WX1 - 1.2 || gy < WY0 + 1.2 || gy > WY1 - 1.2 ? K.track : K.off; continue; }
+        const ex = gx < L / 2 ? gx : L - gx, dyc = gy > cy ? gy - cy : cy - gy;       // how far from the nearer goal line, and from the middle of the pitch
+        let c = 0;
+        if (ex < wx || Math.abs(gx - L / 2) < wx || gy < wy || W - gy < wy) c = K.line;                    // goal lines, halfway line, touchlines
+        else if (ex < 9.5 + wx && dyc < 9 + wy) {                                                         // the two areas, and the spot
+          if (Math.abs(ex - 9.5) < wx || Math.abs(dyc - 9) < wy) c = K.line;
+          else if (dyc < 5 + wy && ex < 3.5 + wx && (Math.abs(ex - 3.5) < wx || Math.abs(dyc - 5) < wy)) c = K.line;
+          else if (Math.abs(ex - 7) < Math.max(.16, wx) && dyc < Math.max(.16, wy)) c = K.line;
+        } else {
+          const qx = gx - L / 2, qy = gy - cy, r2 = qx * qx + qy * qy;
+          if (r2 < 32) {                                                                                  // the centre circle
+            const r = Math.sqrt(r2);
+            if (r < .32) c = K.line;
+            else { const nx = qx / r, ny = qy / r; if (Math.abs(r - 4.5) < Math.max(.1, .55 * Math.max(Math.abs(ax * nx + ay * ny), Math.abs(rdx * nx + rdy * ny)))) c = K.line; }
+          }
+        }
+        if (!c) {                                                                                         // grass, mown in stripes 4 m wide; close up you see the tufts
+          const st = (gx * .25 | 0) & 1;
+          c = st ? K.g1 : K.g2;
+          if (near && (((gx * 2 | 0) * 7919 + (gy * 2 | 0) * 104729) & 31) === 0) c = st ? K.g1b : K.g2b;
+        }
+        px[o] = c;
+      }
     }
   }
-  function goal(left, front) {              // front = false: the net and the far post (behind the players); true: the near post and the bar (in front of them)
-    const gx = X(left ? 0 : BM.L), d = left ? -1 : 1, ya = Y(BM.W / 2 - BM.GH), yb = Y(BM.W / 2 + BM.GH), h = Math.round(BM.BAR * SZ), dep = 11;
-    const t = netT[left ? 0 : 1], wob = t < 1.2 && settings.motion ? Math.round(Math.sin(t * 30) * Math.exp(-t * 4) * 3) : 0, x0 = Math.min(gx, gx + d * dep), bx = gx + d * dep + d * wob;
-    if (!front) {
-      g.fillStyle = "rgba(4,10,24,.35)"; g.fillRect(x0, ya, dep, yb - ya);                   // the shade under the net
-      g.fillStyle = "rgba(233,241,255,.5)";
-      for (let y = ya - h; y <= yb; y += 3) g.fillRect(x0 + (d * wob > 0 ? 0 : d * wob), y, dep + Math.abs(wob), 1);
-      for (let x = 0; x <= dep; x += 3) g.fillRect(gx + d * x + (x ? d * wob : 0), ya - h, 1, yb - ya + h);
-      g.fillStyle = "#f4f7ff"; g.fillRect(gx - 1, ya - h, 2, h + 1); g.fillRect(bx, ya - h, 1, h);
-    } else {
-      g.fillStyle = "#f4f7ff"; g.fillRect(gx - 1, yb - h, 2, h + 1); g.fillRect(gx - 1, ya - h, 2, yb - ya + 1); g.fillRect(bx, yb - h, 1, h);
+  function seg(xa, ya, xb, yb, c, a, w) {    // a straight run of pixels (a < 1: see-through)
+    if ((xa < 0 && xb < 0) || (xa > 255 && xb > 255) || (ya < TOP && yb < TOP) || (ya > 159 && yb > 159)) return;
+    const n = Math.min(600, Math.ceil(Math.max(Math.abs(xb - xa), Math.abs(yb - ya)))) || 1;
+    for (let i = 0; i <= n; i++) {
+      const x = Math.round(xa + (xb - xa) * i / n), y = Math.round(ya + (yb - ya) * i / n);
+      if (a < 1) tint(x, y, c, a); else if (w > 1) box(x - (w >> 1), y - (w >> 1), w, w, c); else if (x >= 0 && x < 256 && y >= TOP && y < 160) px[y * 256 + x] = c;
     }
+  }
+  function line3(x1, y1, z1, x2, y2, z2, c, a = 1, w = 1) {      // a straight line between two spots in the stadium
+    const d1 = (x1 - V.cx) * V.fx + (y1 - V.cy) * V.fy + (z1 - V.cz) * V.fz, d2 = (x2 - V.cx) * V.fx + (y2 - V.cy) * V.fy + (z2 - V.cz) * V.fz, N = .75;
+    if (d1 < N && d2 < N) return;
+    if (d1 < N) { const k = (N - d1) / (d2 - d1); x1 += (x2 - x1) * k; y1 += (y2 - y1) * k; z1 += (z2 - z1) * k; }        // the part behind the camera is cut off
+    else if (d2 < N) { const k = (N - d2) / (d1 - d2); x2 += (x1 - x2) * k; y2 += (y1 - y2) * k; z2 += (z1 - z2) * k; }
+    const p = proj(x1, y1, z1), q = proj(x2, y2, z2);
+    if (p && q) seg(p.x, p.y, q.x, q.y, c, a, w);
+  }
+  function blob(cx, cy, rx, ry, c, a) {      // a filled oval (a < 1: see-through, for shadows)
+    for (let y = Math.ceil(cy - ry); y <= cy + ry; y++) for (let x = Math.ceil(cx - rx); x <= cx + rx; x++) {
+      const ux = (x - cx) / rx, uy = (y - cy) / ry;
+      if (ux * ux + uy * uy <= 1) { if (a < 1) tint(x, y, c, a); else if (x >= 0 && x < 256 && y >= TOP && y < 160) px[y * 256 + x] = c; }
+    }
+  }
+  function shadow(x, y, rad) { const p = proj(x, y, 0); if (p && p.x > -20 && p.x < 276) { const rx = Math.max(1.2, p.s * rad); blob(Math.round(p.x), Math.round(p.y), rx, Math.max(.8, rx * Math.min(1, V.cz / p.d)), K.black, .3); } }
+  function ballDraw() {
+    const b = m.ball;
+    for (let i = 0; i < trail.length; i++) { const q = proj(trail[i][0], trail[i][1], trail[i][2] + .22); if (q) tint(Math.round(q.x), Math.round(q.y), K.white, .12 + i * .1); }      // a streak behind a hard shot
+    const p = proj(b.x, b.y, b.z + .22); if (!p) return;
+    const r = Math.max(1.5, Math.min(9, p.s * .26)), x = Math.round(p.x), y = Math.round(p.y), lit = m.flowT > 0 && b.last === 0 ? col("#a5f3fc") : K.white;
+    if (r < 2.2) { box(x - 2, y - 1, 5, 3, K.ink); box(x - 1, y - 2, 3, 5, K.ink); box(x - 1, y - 1, 3, 3, lit); box(x + Math.round(Math.cos(b.spin)), y + Math.round(Math.sin(b.spin)), 1, 1, col("#1b2440")); }
+    else { blob(x, y, r + 1, r + 1, K.ink, 1); blob(x, y, r, r, lit, 1); const d = Math.max(1, Math.round(r * .45)); box(x + Math.round(Math.cos(b.spin) * r * .5) - (d >> 1), y + Math.round(Math.sin(b.spin) * r * .5) - (d >> 1), d, d, col("#1b2440")); }
+  }
+  function goal3(left, withBall) {           // a goal: frame and net, each line put where the camera sees it
+    const gx = left ? 0 : BM.L, s = left ? -1 : 1, ya = BM.W / 2 - BM.GH, yb = BM.W / 2 + BM.GH, H = BM.BAR, t = netT[left ? 0 : 1];
+    const bx = gx + s * (BM.NET + (t < 1.2 && settings.motion ? Math.sin(t * 30) * Math.exp(-t * 4) * .4 : 0)), A = .42;      // the back of the net shakes when a ball has gone in
+    const back = () => { for (let i = 0; i <= 8; i++) line3(bx, ya + i * (yb - ya) / 8, 0, bx, ya + i * (yb - ya) / 8, H, K.net, A); for (let i = 1; i <= 4; i++) line3(bx, ya, H * i / 4, bx, yb, H * i / 4, K.net, A); };
+    const sides = () => { for (const y of [ya, yb]) { for (let i = 1; i <= 2; i++) line3(gx + (bx - gx) * i / 3, y, 0, gx + (bx - gx) * i / 3, y, H, K.net, A); for (let i = 1; i <= 4; i++) line3(gx, y, H * i / 4, bx, y, H * i / 4, K.net, A); } };
+    const roof = () => { for (let i = 1; i <= 2; i++) line3(gx + (bx - gx) * i / 3, ya, H, gx + (bx - gx) * i / 3, yb, H, K.net, A); for (let i = 1; i <= 7; i++) line3(gx, ya + i * (yb - ya) / 8, H, bx, ya + i * (yb - ya) / 8, H, K.net, A); };
+    const frame = () => { const p = proj(gx, BM.W / 2, 0), w = p ? Math.max(1, Math.min(3, Math.round(p.s * .13))) : 1; line3(gx, ya, 0, gx, ya, H, K.wood, 1, w); line3(gx, yb, 0, gx, yb, H, K.wood, 1, w); line3(gx, ya, H, gx, yb, H, K.wood, 1, w); };
+    // the far parts first: seen from the pitch that is the back of the net, seen from behind the goal it is the frame
+    if ((V.cx - gx) * s > 0) { frame(); roof(); sides(); if (withBall) ballDraw(); back(); }
+    else { back(); sides(); roof(); if (withBall) ballDraw(); frame(); }
+  }
+  function mark(x, y, z, colour, who) {      // an arrow at the edge of the picture for something that is outside it
+    const dx = x - V.cx, dy = y - V.cy, dz = z - V.cz, d = dx * V.fx + dy * V.fy + dz * V.fz, rx = dx * V.rx + dy * V.ry, up = dx * V.ux + dy * V.uy + dz * V.uz;
+    let sx = d > .7 ? CX + FOC * rx / d : null, sy = d > .7 ? CY - FOC * up / d : null;
+    if (sx !== null && sx >= 2 && sx <= 253 && sy >= TOP + 2 && sy <= 157) return;
+    // which way to it? Straight from the middle of the picture. (Something behind the camera lies below the picture.)
+    let vx = d > .7 ? sx - CX : rx, vy = d > .7 ? sy - CY : -up; const l = Math.hypot(vx, vy) || 1; vx /= l; vy /= l;
+    const k = Math.min(vx > 0 ? (250 - CX) / vx : vx < 0 ? (5 - CX) / vx : 1e9, vy > 0 ? (154 - CY) / vy : vy < 0 ? (TOP + 6 - CY) / vy : 1e9);
+    const ex = Math.round(CX + vx * k), ey = Math.round(CY + vy * k), flat = Math.abs(ex - 5) < 2 || Math.abs(ex - 250) < 2, side = flat ? (ex < 128 ? "left" : "right") : ey < 80 ? "top" : "bottom";
+    box(ex - 5, ey - 5, 11, 11, K.ink);
+    for (let i = 0; i < 4; i++) {            // a small triangle whose point shows the way
+      if (side === "left") box(ex + 2 - i, ey - 4 + i, 1, 9 - i * 2, colour); else if (side === "right") box(ex - 2 + i, ey - 4 + i, 1, 9 - i * 2, colour);
+      else if (side === "top") box(ex - 4 + i, ey + 2 - i, 9 - i * 2, 1, colour); else box(ex - 4 + i, ey - 2 + i, 9 - i * 2, 1, colour);
+    }
+    edge.push({ who, side, x: ex, y: ey });
   }
   function draw() {
-    const b = m.ball, me = m.P[0];
-    g.save();
-    if (shake > 0 && settings.motion) g.translate(Math.round((Math.random() - .5) * shake * 4), Math.round((Math.random() - .5) * shake * 4));
-    pitch(); goal(true, false); goal(false, false);
-    g.fillStyle = "rgba(0,0,0,.28)";
-    for (const p of m.P) g.fillRect(X(p.x) - 3, Y(p.y), 7, 2);
-    g.fillRect(X(b.x) - 1, Y(b.y), 3, 1);
-    if (m.phase === "play" || m.phase === "intro") {                                          // the ring under your own player, and brackets under the team-mate a pass would go to
-      g.fillStyle = card.color; const rx = X(me.x), ry = Y(me.y);
-      for (let a = 0; a < 16; a++) g.fillRect(rx + Math.round(Math.cos(a / 16 * 6.2832) * 6), ry + Math.round(Math.sin(a / 16 * 6.2832) * 3), 1, 1);
+    const t0 = performance.now(), b = m.ball, me = m.P[0], cyc = BM.W / 2;
+    jx = shake > 0 && settings.motion ? Math.round((Math.random() - .5) * shake * 4) : 0; jy = shake > 0 && settings.motion ? Math.round((Math.random() - .5) * shake * 4) : 0;
+    camSet(); scene(); edge = [];
+    for (const [x, y] of [[WX0, WY0], [WX1, WY0], [WX0, WY1], [WX1, WY1]]) {                  // four floodlights, one in each corner
+      const p = proj(x, y, 16); if (!p) continue;
+      line3(x, y, STAND, x, y, 16, col("#2b3350"), 1, 1);
+      const w = Math.max(2, Math.round(p.s * 1.6)), h = Math.max(1, Math.round(p.s * .8)), lx = Math.round(p.x), ly = Math.round(p.y);
+      for (let yy = -h - 1; yy <= h + 1; yy++) for (let xx = -w - 1; xx <= w + 1; xx++) tint(lx + xx, ly + yy, col("#dbe7ff"), .22);
+      box(lx - w + 1, ly - h + 1, w * 2 - 1, h * 2 - 1, col("#f3f7ff"));
+    }
+    const inNet = m.phase === "goal" && (b.x < 0 || b.x > BM.L) ? (b.x < 0 ? 0 : 1) : -1;      // a ball lying in a net is painted with that goal, between its net and its frame
+    for (const left of [true, false]) if ((V.cx - (left ? 0 : BM.L)) * (left ? -1 : 1) <= 0) goal3(left, inNet === (left ? 0 : 1));      // a goal seen from the pitch is behind everybody
+    for (const p of m.P) shadow(p.x, p.y, .5);
+    if (inNet < 0) shadow(b.x, b.y, .22);
+    if (m.phase === "play" || m.phase === "intro") {                                          // the ring under your own player, and marks round the team-mate a pass would go to
+      const c = col(card.color);
+      for (let a = 0; a < 20; a += 2) line3(me.x + Math.cos(a / 20 * 6.2832) * .95, me.y + Math.sin(a / 20 * 6.2832) * .95, 0, me.x + Math.cos((a + 1) / 20 * 6.2832) * .95, me.y + Math.sin((a + 1) / 20 * 6.2832) * .95, 0, c);      // a dashed ring on the grass
       const q = b.owner === 0 ? bmPassTarget(m, inp) : null;
-      if (q) { g.fillStyle = "#fff"; const qx = X(q.x), qy = Y(q.y); for (const [ox, oy] of [[-6, -2], [5, -2], [-6, 2], [5, 2]]) g.fillRect(qx + ox, qy + oy, 2, 1); }
+      if (q) for (const [i, j] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const p = proj(q.x + (V.rx * i + V.hx * j * .6) * .9, q.y + (V.ry * i + V.hy * j * .6) * .9, 0); if (p) box(p.x - (i < 0 ? 0 : 1), p.y, 2, 1, K.white); }
     }
-    const list = m.P.map((p) => ({ y: p.y, p })).concat([{ y: b.y + .01, b: true }]).sort((a, c) => a.y - c.y);
+    const list = [];
+    for (const p of m.P) { const q = proj(p.x, p.y, 0); if (q && q.x > -24 && q.x < 280 && q.y > TOP - 4 && q.y < 220) list.push({ d: q.d, p, q }); }
+    if (inNet < 0) { const q = proj(b.x, b.y, 0); if (q) list.push({ d: q.d - .05, ball: true }); }
+    list.sort((a, c) => c.d - a.d);                                                           // the far ones first
     for (const it of list) {
-      if (it.b) {
-        const bx = X(b.x), by = Y(b.y, b.z + .2);
-        g.fillStyle = "#0a0f1e"; g.fillRect(bx - 2, by - 1, 5, 3); g.fillRect(bx - 1, by - 2, 3, 5);
-        g.fillStyle = m.flowT > 0 && b.last === 0 ? "#a5f3fc" : "#f7f9ff"; g.fillRect(bx - 1, by - 1, 3, 3);
-        g.fillStyle = "#1b2440"; g.fillRect(bx + Math.round(Math.cos(b.spin)), by + Math.round(Math.sin(b.spin)), 1, 1);
-        continue;
-      }
-      const p = it.p, v = Math.hypot(p.vx, p.vy), flat = p.lunge > 0 || p.down > 0 || (p.role === "gk" && p.dive > 0 && v > 2.5);
-      const face = Math.abs(p.fx) > Math.abs(p.fy) * 1.2 ? (p.fx > 0 ? 0 : 2) : p.fy > 0 ? 1 : 3;
-      const happy = m.phase === "goal" && (m.kick === 1) === (p.team === 0), sad = m.phase === "goal" && !happy;
-      bmFigure(g, X(p.x), Y(p.y) - (happy && settings.motion ? Math.round(Math.abs(Math.sin(clock * 9 + p.i)) * 2) : 0), looks[p.i], {
+      if (it.ball) { ballDraw(); continue; }
+      const p = it.p, q = it.q, v = Math.hypot(p.vx, p.vy), flat = p.lunge > 0 || p.down > 0 || (p.role === "gk" && p.dive > 0 && v > 2.5);
+      const al = p.fx * V.hx + p.fy * V.hy, sd = p.fx * V.rx + p.fy * V.ry;                   // which way he faces, as the camera sees it: away from it, or across the picture
+      const face = Math.abs(sd) > Math.abs(al) * 1.2 ? (sd > 0 ? 0 : 2) : al > 0 ? 3 : 1;
+      const happy = m.phase === "goal" && (m.kick === 1) === (p.team === 0), sad = m.phase === "goal" && !happy, k = q.s * .138;
+      bmFigure(pen, Math.round(q.x), Math.round(q.y) - (happy && settings.motion ? Math.round(Math.abs(Math.sin(clock * 9 + p.i)) * 2 * k) : 0), looks[p.i], {
         face: m.phase === "full" || happy ? 1 : face, step: v > .7 && !sad ? Math.floor(p.run * 1.6) % 4 : -1,
-        pose: flat ? "flat" : happy ? "cheer" : p.kickT > .1 ? "kick" : "", s: (v > .5 ? p.vx : p.fx) >= 0 ? 1 : -1 });
+        pose: flat ? "flat" : happy ? "cheer" : p.kickT > .1 ? "kick" : "", s: (v > .5 ? p.vx * V.rx + p.vy * V.ry : sd) >= 0 ? 1 : -1 }, k);
     }
-    goal(true, true); goal(false, true);
+    for (const left of [true, false]) if ((V.cx - (left ? 0 : BM.L)) * (left ? -1 : 1) > 0) goal3(left, inNet === (left ? 0 : 1));       // a goal the camera stands behind is in front of everybody
     // above your player: the arrow, and the power bar while a shot is loading
-    const ax = X(me.x), ay = Y(me.y) - 17 - (settings.motion ? Math.round(Math.abs(Math.sin(clock * 5))) : 0);
-    g.fillStyle = "#0a0f1e"; g.fillRect(ax - 3, ay - 1, 7, 3); g.fillRect(ax - 2, ay + 1, 5, 2); g.fillRect(ax - 1, ay + 2, 3, 2);
-    g.fillStyle = m.flowT > 0 ? "#22d3ee" : card.color; g.fillRect(ax - 2, ay, 5, 1); g.fillRect(ax - 1, ay + 1, 3, 1); g.fillRect(ax, ay + 2, 1, 1);
-    if (m.charging) {
-      const w = 22, px = Math.max(2, Math.min(256 - w - 2, ax - w / 2)), py = ay - 6, k = m.charge / 1.2;
-      g.fillStyle = "#0a0f1e"; g.fillRect(px - 1, py - 1, w + 2, 5);
-      g.fillStyle = "#334155"; g.fillRect(px, py, w, 3);
-      g.fillStyle = "#14532d"; g.fillRect(px + Math.round(w * .5 / 1.2), py, Math.round(w * .5 / 1.2), 3);                 // the good part of the bar
-      g.fillStyle = m.charge > 1 ? "#fb7185" : m.charge >= .5 ? "#4ade80" : "#fde047"; g.fillRect(px, py, Math.round(w * k), 3);
-    }
-    for (const [x, y, col] of [[me.x, me.y, card.color], [b.x, b.y, "#fff"]]) {              // arrows at the edge for whatever is out of the picture
-      const sx = X(x), sy = Math.max(TOP + 6, Math.min(154, Y(y) - 6));
-      if (sx < 1 || sx > 254) {                                                              // a small triangle whose point shows the way: ◀ at the left edge, ▶ at the right
-        const left = sx < 1, ex = left ? 2 : 250;
-        g.fillStyle = "#0a0f1e"; g.fillRect(ex - 1, sy - 5, 6, 11);
-        g.fillStyle = col; for (let i = 0; i < 4; i++) g.fillRect(left ? ex + 3 - i : ex + i, sy - 4 + i, 1, 9 - i * 2);
+    const top = proj(me.x, me.y, 2.0);
+    if (top && top.x > 3 && top.x < 252 && top.y > TOP + 8) {
+      const ax = Math.round(top.x), ay = Math.round(top.y) - 6 - (settings.motion ? Math.round(Math.abs(Math.sin(clock * 5))) : 0), ac = col(m.flowT > 0 ? "#22d3ee" : card.color);
+      box(ax - 3, ay - 1, 7, 3, K.ink); box(ax - 2, ay + 1, 5, 2, K.ink); box(ax - 1, ay + 2, 3, 2, K.ink);
+      box(ax - 2, ay, 5, 1, ac); box(ax - 1, ay + 1, 3, 1, ac); box(ax, ay + 2, 1, 1, ac);
+      if (m.charging) {
+        const w = 22, bx = Math.max(2, Math.min(256 - w - 2, ax - w / 2)), by = ay - 6, k = m.charge / 1.2;
+        box(bx - 1, by - 1, w + 2, 5, K.ink); box(bx, by, w, 3, col("#334155"));
+        box(bx + Math.round(w * .5 / 1.2), by, Math.round(w * .5 / 1.2), 3, col("#14532d"));                 // the good part of the bar
+        box(bx, by, Math.round(w * k), 3, col(m.charge > 1 ? "#fb7185" : m.charge >= .5 ? "#4ade80" : "#fde047"));
       }
     }
-    for (const q of sparks) { g.fillStyle = q.col; g.fillRect(q.x, q.y, 2, 2); }
-    g.restore();
+    if (m.phase === "play" || m.phase === "intro" || m.phase === "dead") { mark(me.x, me.y, 1, col(card.color), "me"); mark(b.x, b.y, b.z + .22, K.white, "ball"); }
+    for (const q of sparks) box(q.x, q.y, 2, 2, col(q.col));
+    g.putImageData(img, 0, 0);
     // the bar along the top: clock, score, Flow
     g.fillStyle = "#04070f"; g.fillRect(0, 0, 256, TOP);
     const t = Math.ceil(m.time);
@@ -4423,6 +4835,45 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
     }
     if (paused) { g.fillStyle = "rgba(4,7,18,.6)"; g.fillRect(0, TOP, 256, 151); blText(g, "PAUSED", "c128", 66, 4, "#fff", "#0a0f1e"); blText(g, "PRESS P TO GO ON", "c128", 92, 1, "#bfdbfe"); }
     screen.imageSmoothingEnabled = false; screen.drawImage(sheet, 0, 0, cv.width, cv.height);
+    cost += (performance.now() - t0 - cost) * .1;
+  }
+  /* ----- the camera's work (v12) ----- */
+  function camMove(dt) {
+    const b = m.ball, me = m.P[0], L = BM.L, W = BM.W, lively = settings.motion;
+    cam.turn += (cam.turning + (keys.KeyX || keys.Period ? 1 : 0) - (keys.KeyZ || keys.Comma ? 1 : 0)) * dt * 2.2;
+    // where to look: at the ball, leaning towards your player
+    let fx = b.x + bmClamp((me.x - b.x) / 2, -9, 9), fy = b.y + bmClamp((me.y - b.y) / 2, -6, 6), yaw = -Math.PI / 2, tilt = .5, dist = 30;
+    if (cam.mode === "striker") {            // behind your striker. With the ball he looks at the goal he attacks; the further away the ball is, the more he looks at the ball
+      const tb = Math.hypot(b.x - me.x, b.y - me.y) || 1, k = b.owner === 0 ? 0 : bmClamp((tb - 5) / 12, 0, .9), gx = L + 3 - me.x, gy = (W / 2 - me.y) * .5, gl = Math.hypot(gx, gy) || 1;
+      yaw = Math.atan2(gy / gl * (1 - k) + (b.y - me.y) / tb * k, gx / gl * (1 - k) + (b.x - me.x) / tb * k);
+      tilt = .4; dist = 13.5; fx = me.x + Math.cos(yaw + cam.turn) * 5; fy = me.y + Math.sin(yaw + cam.turn) * 5;
+    } else if (cam.mode === "sky") { tilt = 1.02; dist = 38; fx = bmClamp(fx, 14, L - 14); fy = W / 2 + (fy - W / 2) * .35; }      // from high up: the whole width, most of the length
+    else {                                   // like on television: a camera on the long side that swings round to follow the play
+      fx = bmClamp(fx, 7, L - 7); fy = W / 2 + (fy - W / 2) * .6 + 1.5;
+      if (lively) yaw += (fx - L / 2) / (L / 2) * .5;
+    }
+    yaw += cam.turn;
+    if (m.phase === "goal" || m.phase === "full") {
+      if (lively) cam.spin += dt * (m.phase === "goal" ? 2.5 : .3);                  // a goal: once right round the scorer; full time: a slow turn round the pitch
+      yaw += cam.spin;
+      if (m.phase === "goal") {              // (it looks at a spot 7 m beyond him, so that he dances under the big letters and not behind them)
+        const p = scorer >= 0 ? m.P[scorer] : b;
+        fx = bmClamp(p.x, 3, L - 3) + Math.cos(yaw) * 7; fy = p.y + Math.sin(yaw) * 7; tilt = .42; dist = 17;
+      } else { fx = L / 2; fy = W / 2; tilt = .62; dist = 37; }
+    } else cam.spin = 0;
+    const k = lively ? 1 - Math.exp(-dt * 4.5) : 1, ky = lively ? 1 - Math.exp(-dt * (cam.mode === "striker" ? 3.2 : 6)) : 1;
+    cam.fx += (fx - cam.fx) * k; cam.fy += (fy - cam.fy) * k; cam.tilt += (tilt - cam.tilt) * k; cam.dist += (dist - cam.dist) * k;
+    cam.yaw = wrap(cam.yaw + wrap(yaw - cam.yaw) * ky);                              // always the short way round
+    // "Up" on the keys or the stick runs away from the camera. On television and from the sky that way stays put while the
+    // camera swings after the ball; behind the striker it is wherever the camera looks at that moment.
+    cam.ctrl = cam.mode === "striker" ? cam.yaw : -Math.PI / 2 + cam.turn;
+    // a streak behind a ball that is flying fast
+    if (b.owner < 0 && Math.hypot(b.vx, b.vy) > 11 && m.phase === "play") { trail.push([b.x, b.y, b.z]); if (trail.length > 5) trail.shift(); } else if (trail.length) trail.shift();
+  }
+  function nextCam() {
+    cam.mode = CAMS[(CAMS.findIndex((c) => c[0] === cam.mode) + 1) % CAMS.length][0]; cam.turn = 0;
+    write("sgBLCam", cam.mode); camEl.querySelector("#bmCam").textContent = "CAMERA: " + camName();
+    say("CAMERA: " + camName(), "#bfdbfe", "", .9);
   }
   function frame(now) {
     if (stopped || currentGame !== "bluelock" || !cv.isConnected) return;
@@ -4431,8 +4882,11 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
     const k = Math.max(1, Math.min(6, Math.ceil(cv.clientWidth * (window.devicePixelRatio || 1) / 256)));     // whole-number zoom keeps every pixel square
     if (k !== scale) { scale = k; cv.width = 256 * k; cv.height = 160 * k; }
     if (!paused) {
-      inp.mx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0) + pad.x;
-      inp.my = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0) + pad.y;
+      // v12: right and left go across the picture, up runs away from the camera — whichever way the camera has been turned
+      const kx = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0) + pad.x, ky = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0) + pad.y;
+      const hx = Math.cos(cam.ctrl), hy = Math.sin(cam.ctrl);
+      inp.mx = -kx * hy - ky * hx; inp.my = kx * hx - ky * hy;
+      if (Math.abs(inp.mx) < 1e-9) inp.mx = 0; if (Math.abs(inp.my) < 1e-9) inp.my = 0;
       inp.shoot = !!(keys.Space || keys.KeyJ || pad.shoot); inp.pass = !!(keys.ShiftLeft || keys.ShiftRight || keys.KeyE || keys.KeyK || pad.pass);
       for (acc += dt; acc >= BM.DT; acc -= BM.DT) { bmStep(m, inp, BM.DT); if (m.ev.length) events(); }      // the match runs in small equal steps, however fast the screen is
       clock += dt; cheer = Math.max(0, cheer - dt * .4); shake = Math.max(0, shake - dt * 3); netT[0] += dt; netT[1] += dt;
@@ -4440,21 +4894,22 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
       for (const q of sparks) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 60 * dt; q.life -= dt; }
       sparks = sparks.filter((q) => q.life > 0);
       if (cheer > .5 && settings.motion && sparks.length < 60) sparks.push({ x: Math.random() * 256, y: 10, vx: (Math.random() - .5) * 20, vy: 20 + Math.random() * 30, life: 2.5, col: ["#fde047", "#22d3ee", "#fb7185", "#4ade80"][rand(0, 3)] });
-      // the camera keeps the ball in the picture and leans towards your player
-      const b = m.ball, me = m.P[0], fx = b.x + Math.max(-9, Math.min(9, (me.x - b.x) / 2)), tx = Math.max(-16, Math.min(BM.L * SX + 16 - 256, fx * SX - 128));
-      cam.x += (tx - cam.x) * (settings.motion ? Math.min(1, dt * 5) : 1);
+      camMove(dt);
       if (m.phase === "full" && !done && m.pt > 1.4) finish();
       hud();
     }
-    if (window.__sgBlWatch) window.__sgBlWatch({ mode: "match", phase: m.phase, score: m.score.slice(), time: m.time, charge: m.charge, flow: m.flow, owner: m.ball.owner, m, paused, camX: cam.x });     // the test scripts follow (and steer) the match through this
     draw();
+    if (window.__sgBlWatch) window.__sgBlWatch({ mode: "match", phase: m.phase, score: m.score.slice(), time: m.time, charge: m.charge, flow: m.flow, owner: m.ball.owner, m, paused,      // the test scripts follow (and steer) the match through this
+      cam: { mode: cam.mode, yaw: cam.yaw, turn: cam.turn, tilt: cam.tilt, dist: cam.dist, ctrl: cam.ctrl, x: V.cx, y: V.cy, z: V.cz }, edge, cost,
+      at: (x, y, z) => { const p = proj(x, y, z || 0); return p ? { x: p.x, y: p.y, d: p.d, s: p.s } : null; } });
   }
 
   /* ----- controls ----- */
-  const CODES = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS", "Space", "KeyJ", "KeyK", "KeyE", "ShiftLeft", "ShiftRight"];
+  const CODES = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyA", "KeyD", "KeyW", "KeyS", "Space", "KeyJ", "KeyK", "KeyE", "ShiftLeft", "ShiftRight", "KeyZ", "KeyX", "Comma", "Period"];
   window.addEventListener("keydown", (e) => {
     if (currentGame !== "bluelock" || done || e.target.closest?.("input,textarea,select")) return;
     if (e.code === "KeyP" && !e.repeat) { paused = !paused; last = 0; return; }
+    if (e.code === "KeyC" && !e.repeat) { nextCam(); return; }
     if (CODES.includes(e.code)) { e.preventDefault(); keys[e.code] = true; }
   }, sig);
   window.addEventListener("keyup", (e) => { if (CODES.includes(e.code)) keys[e.code] = false; }, sig);
@@ -4477,9 +4932,22 @@ function blMatch(env) {                     // env: { card, rival, cv, mount, lo
     for (const ev of ["pointerup", "pointercancel"]) btn.addEventListener(ev, () => { pad[key] = false; btn.classList.remove("on"); }, sig);
     btn.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
   }
+  // v12: drag the pitch sideways and the camera goes round it (the pitch follows the finger)
+  let dragId = null, dragX = 0;
+  cv.addEventListener("pointerdown", (e) => { if (done) return; dragId = e.pointerId; dragX = e.clientX; try { cv.setPointerCapture(e.pointerId); } catch {} }, sig);
+  cv.addEventListener("pointermove", (e) => { if (e.pointerId !== dragId) return; cam.turn -= (e.clientX - dragX) / (cv.clientWidth || 256) * Math.PI * 1.1; dragX = e.clientX; }, sig);
+  for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, (e) => { if (e.pointerId === dragId) dragId = null; }, sig);
+  for (const [id, way] of [["#bmTurnL", -1], ["#bmTurnR", 1]]) {
+    const btn = camEl.querySelector(id);
+    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch {} cam.turning = way; btn.classList.add("on"); }, sig);
+    for (const ev of ["pointerup", "pointercancel"]) btn.addEventListener(ev, () => { cam.turning = 0; btn.classList.remove("on"); }, sig);
+    btn.addEventListener("keydown", (e) => { if (e.key === "Enter") cam.turn += way * .35; }, sig);            // with the keyboard: a step at a time
+    btn.addEventListener("contextmenu", (e) => e.preventDefault(), sig);
+  }
+  camEl.querySelector("#bmCam").addEventListener("click", nextCam, sig);
   log(`${escapeHTML(card.name)} leads Blue Lock against ${escapeHTML(rival)}. First to ${BM.WIN} goals — or whoever leads after ${Math.floor(BM.TIME / 60)}:${String(BM.TIME % 60).padStart(2, "0")}. ${BM_TRAIT[card.id] || ""}`);
   hud(); raf = requestAnimationFrame(frame);
-  return () => { stopped = true; cancelAnimationFrame(raf); abort.abort(); padEl.remove(); };
+  return () => { stopped = true; cancelAnimationFrame(raf); abort.abort(); padEl.remove(); camEl.remove(); };
 }
 
 /* ---------- Cipher Hunt ---------- */
@@ -5952,14 +6420,44 @@ function gameMole() {
   gameCleanup = () => { running = false; clearInterval(tickT); clearTimeout(spawnT); };
 }
 
+/* v11: where does the sign-in server send a visitor after a sign-in link: the link in the mail after signing up, and the way
+   back from Google? To this site only when the site's address is allowed in Supabase (as Site URL, or in the list of Redirect
+   URLs). A new project sends everybody to http://localhost:3000 instead, a page that does not load.
+   The test: ask the server to check a link that cannot be valid, with "then come back to this site" attached, and see where
+   its answer leads. The question is asked from inside a small invisible frame that is only allowed to talk to the server and
+   to this site, so the browser never even tries to reach that other address.
+   Comes back with "yes", "no" or "unknown" (the answer could not be read, and nothing is claimed then). */
+function linksComeBack() {
+  return new Promise((done) => {
+    if (!sb || !SITE_HOME) return done("unknown");
+    const id = "sg-links-" + rand(100000, 999999), frame = document.createElement("iframe");
+    const end = (r) => { clearTimeout(timer); removeEventListener("message", hear); frame.remove(); done(r); };
+    const hear = (e) => { if (e.source === frame.contentWindow && e.data && e.data.id === id) end(["yes", "no"].includes(e.data.result) ? e.data.result : "unknown"); };
+    const timer = setTimeout(() => end("unknown"), 15000);
+    addEventListener("message", hear);
+    const server = SUPABASE_URL.replace(/\/+$/, "");
+    const ask = server + "/auth/v1/verify?type=signup&token=site-check&redirect_to=" + encodeURIComponent(SITE_HOME);
+    const tag = "script";                                             // (the word is put together here so that this file can sit inside a page)
+    frame.setAttribute("aria-hidden", "true"); frame.tabIndex = -1; frame.style.display = "none";
+    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src ${new URL(server).origin} ${location.origin}"><${tag}>
+      var blocked = false; document.addEventListener("securitypolicyviolation", function () { blocked = true; });
+      var say = function (result) { parent.postMessage({ id: ${JSON.stringify(id)}, result: result }, "*"); };
+      fetch(${JSON.stringify(ask)}, { cache: "no-store", credentials: "omit" }).then(
+        function (r) { say(!r.redirected ? "unknown" : r.url.indexOf(${JSON.stringify(SITE_HOME)}) === 0 ? "yes" : "no"); },
+        function () { setTimeout(function () { say(blocked ? "no" : "unknown"); }, 200); });
+    </${tag}>`;
+    document.body.appendChild(frame);
+  });
+}
+
 /* ---------- Online check (v11) ----------
    The site tests its own online parts and says in plain words which one is missing and where to switch it on.
    Anyone can run it (Settings → Online features). It shows nothing private. */
 async function onlineCheck() {
   const out = $("#onlineCheckOut"), btn = $("#onlineCheckBtn"), rows = [];
-  const add = (ok, title, fix) => {
-    rows.push({ ok, title, fix: ok ? "" : fix });
-    out.innerHTML = rows.map((r) => `<div class="check-row ${r.ok ? "ok" : "bad"}"><span class="check-mark" aria-hidden="true">${r.ok ? "✓" : "✗"}</span><div><strong>${escapeHTML(r.title)}</strong>${r.fix ? `<span>${escapeHTML(r.fix)}</span>` : ""}</div></div>`).join("");
+  const add = (ok, title, fix, steps) => {     // ok: true = fine, false = something to fix, "note" = something this page cannot see; steps: offer the Google steps under it
+    rows.push({ ok, title, fix: ok === true ? "" : fix, steps: ok !== true && !!steps });
+    out.innerHTML = rows.map((r) => `<div class="check-row ${r.ok === "note" ? "note" : r.ok ? "ok" : "bad"}"><span class="check-mark" aria-hidden="true"${r.ok === "note" ? ' style="background:rgba(127,127,127,.24)"' : ""}>${r.ok === "note" ? "i" : r.ok ? "✓" : "✗"}</span><div><strong>${escapeHTML(r.title)}</strong>${r.fix ? `<span>${escapeHTML(r.fix)}</span>` : ""}${r.steps ? '<button type="button" class="btn btn-small check-steps" data-google-steps>Show me the steps</button>' : ""}</div></div>`).join("");
     return ok;
   };
   btn.disabled = true; out.innerHTML = '<div class="empty-state">Checking…</div>';
@@ -5975,9 +6473,22 @@ async function onlineCheck() {
       `It answered with error ${set.failed}. Site owner: in Supabase open Project Settings → API Keys, copy the Publishable key (it starts with sb_publishable_) and put it into line 6 of app.js. On an older project the “anon” key works too.`);
     add(true, "The online server answers");
     add(!!set?.external?.email, set?.external?.email ? "Email sign-in is switched on" : "Email sign-in is switched off", "Site owner: Supabase → Authentication → Sign In / Providers → Email.");
+    // A project as Supabase hands it out asks every new email account to click a link in a mail first, and its built-in
+    // mail service delivers that mail to the project's own team only. The server's public settings show the first half.
+    if (set?.external?.email && set.mailer_autoconfirm === false) add("note", "A new email account waits for a confirmation mail",
+      "Supabase's built-in mail service sends that mail only to the people in the project's own team, and only 2 mails an hour. Anybody else who tries to create an account is refused. Site owner, choose one. Either switch the confirmation off (Supabase → Authentication → Sign In / Providers → Email → Confirm email): accounts then work at once, and addresses are not checked. Or keep it on and connect a mail service of your own (Custom SMTP). This page cannot see whether you have done that. Google sign-in needs no mail.");
     add(!!set?.external?.google, set?.external?.google ? "Google sign-in is switched on" : "Google sign-in is switched off",
-      "Site owner: Supabase → Authentication → Sign In / Providers → Google. Switch it on and paste the Client ID and Client Secret from Google Cloud. Then set Authentication → URL Configuration → Site URL to this site's address.");
-    for (const [table, what] of [["scores", "The leaderboard table"], ["saves", "The cloud-save table"], ["rooms", "The multiplayer server list"]]) {
+      "Nobody can use “Continue with Google” until the site owner has switched it on. That is done on two other websites, with the owner's own Google and Supabase accounts: three steps, and nothing in the site's files changes.", true);
+    const back = await linksComeBack(), home = SITE_HOME.replace(/\/$/, "");
+    if (back === "yes") add(true, "Sign-in links lead back to this site");
+    // (The advice names the address of THIS page. On a copy of the site somewhere else, a preview or a test server, following it
+    // would break sign-in on the real site, so the text says when to ignore it.)
+    else if (back === "no") add(false, "Sign-in links do not lead back to this address",
+      `After a sign-in link (the mail after signing up, the way back from Google) Supabase sends people somewhere else than ${home}. Site owner: if this is the address your players use, open Supabase → Authentication → URL Configuration, set Site URL to ${home} and press Save. A new project has http://localhost:3000 there, a page that does not load. If you are looking at a copy of the site at another address, this line is expected: change nothing.`, true);
+    else add("note", "Where sign-in links lead could not be checked here",
+      SITE_HOME ? `Look once by hand: Supabase → Authentication → URL Configuration. Site URL should be the address your players use (if that is this page: ${home}).`
+                : "That can be checked on the published site only (an https:// address). There, Supabase → Authentication → URL Configuration → Site URL has to be the site's address.");
+    for (const [table, what] of [["scores", "The leaderboard table"], ["saves", "The cloud-save table"], ["rooms", "The multiplayer server list"], ["coin_adjust", "The admin's SI Coins tool"]]) {
       let error = null;
       try { ({ error } = await sb.from(table).select("*").limit(1)); } catch (e) { error = e; }
       const there = !error || error.code === "42501" || /permission denied/i.test(error.message || "");   // "not for guests" still means the table is there
@@ -5995,6 +6506,54 @@ async function onlineCheck() {
   finally { btn.disabled = false; }
 }
  $("#onlineCheckBtn").addEventListener("click", onlineCheck);
+ $("#onlineCheckOut").addEventListener("click", (e) => { if (e.target.closest("[data-google-steps]")) openGoogleHelp(); });
+
+/* ---------- Google sign-in: the owner's steps (v12) ----------
+   "Continue with Google" cannot be switched on from the site's files. Google wants every site to register with it, and Supabase
+   has to be given what Google hands out. That is three steps on two other websites, with the owner's own accounts. This window
+   lists them with the exact addresses to paste (wrong by one letter, and Google refuses), links straight to the right pages of
+   this project, and ticks off the two steps whose result this page can see for itself. */
+function googleHelpParts() {
+  const ref = (/^https:\/\/([a-z0-9-]+)\.supabase\.co/i.exec(SUPABASE_URL) || [])[1] || "_";
+  return { ref, site: SITE_HOME ? SITE_HOME.replace(/\/$/, "") : "the address of your site", origin: SITE_HOME ? location.origin : "the address of your site",
+    callback: SUPABASE_URL.replace(/\/+$/, "") + "/auth/v1/callback", dash: (p) => `https://supabase.com/dashboard/project/${ref}/${p}` };
+}
+function openGoogleHelp() { openModal("googleHelpModal"); return googleHelpPaint(false); }
+async function googleHelpPaint(fresh) {
+  const box = $("#ghSteps"), g = googleHelpParts(), btn = $("#ghCheck");
+  if (!sb) { box.innerHTML = `<div class="empty-state">${libMissing ? escapeHTML(offlineWhy("This")) : "There is no server address and key in app.js yet, so there is nothing to switch on."}</div>`; $("#ghNote").textContent = ""; return; }
+  btn.disabled = true;
+  if (!box.children.length || fresh) box.innerHTML = '<div class="empty-state">Checking…</div>';
+  const set = await authSettings(fresh), back = await linksComeBack(), on = !!set?.external?.google, down = !!set?.failed;
+  const mark = (ok) => `<span class="check-mark" aria-hidden="true"${ok === "note" ? ' style="background:rgba(127,127,127,.24)"' : ""}>${ok === "note" ? "i" : ok ? "✓" : "✗"}</span>`;
+  const row = (ok, n, title, body) => `<div class="check-row ${ok === "note" ? "note" : ok ? "ok" : "bad"}" data-gh-step="${n}">${mark(ok)}<div><strong>${n}. ${title}</strong>${body}</div></div>`;
+  const val = (label, v) => `<label class="gh-val">${label}<span><input type="text" readonly value="${escapeHTML(v)}"><button type="button" class="btn btn-small" data-copy-val>Copy</button></span></label>`;
+  const link = (href, text) => `<a class="btn btn-small gh-link" href="${href}" target="_blank" rel="noopener">${text} ↗</a>`;
+  box.innerHTML =
+    row(back === "yes" ? true : back === "no" ? false : "note", 1, "Tell Supabase where the site lives",
+      `<span>${back === "yes" ? "Done: after signing in, people are sent back to this site." : "On the page below, put this address into “Site URL” and press Save."}</span>${val("Site URL", g.site)}${link(g.dash("auth/url-configuration"), "Open URL Configuration in Supabase")}`) +
+    row("note", 2, "Get a Client ID and a Client secret from Google",
+      `<span>In Google's console choose a project, or make one. Fill in <b>Branding</b> (the name people will see). Under <b>Audience</b> choose External, then add your own Google address as a test user, or publish the app. Under <b>Data Access</b> add the scope “openid”. Then create a client of the type <b>Web application</b> with these two lines, exactly:</span>${val("Authorized JavaScript origin", g.origin)}${val("Authorized redirect URI", g.callback)}${link("https://console.cloud.google.com/auth/overview", "Open Google Auth Platform")}${link("https://console.cloud.google.com/auth/clients/create", "Create the client")}<span>Google then shows the Client ID and the Client secret. Leave that page open for step 3. (This page cannot see into Google, so this step never gets a tick.)</span>`) +
+    row(down ? "note" : on, 3, "Switch Google on in Supabase",
+      `<span>${on ? "Done: the Google provider is switched on." : "On the page below, switch “Enable Sign in with Google” on, paste the Client ID and the Client secret from step 2, and press Save."}</span>${link(g.dash("auth/providers?provider=Google"), "Open the Google provider in Supabase")}`);
+  $("#ghNote").textContent = down ? "The online server does not answer right now, so steps 1 and 3 could not be looked at. Settings → Check online features says more."
+    : on && back === "yes" ? "Steps 1 and 3 are done. Try it: close this window and press “Continue with Google”. If Google shows “redirect_uri_mismatch”, the redirect line in step 2 is not exactly the one above. If it shows “Error 403: access_denied”, the app is still in Testing and that Google account is not one of its test users."
+    : "When you have done a step, press “Check again”.";
+  btn.disabled = false;
+}
+ $("#ghCheck").addEventListener("click", () => googleHelpPaint(true));
+ $("#adGoogleHelp").addEventListener("click", openGoogleHelp);
+ $("#ghSteps").addEventListener("click", (e) => { const b = e.target.closest("[data-copy-val]"); if (b) copyVal(b); });
+ $("#adSelf").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-ad-signin]")) { openModal("authModal"); setAuthMode("signin"); return; }
+  const again = e.target.closest("[data-ad-check]");
+  if (again) {                                                   // the owner says he has done it: look again, and let the two lists follow
+    again.disabled = true; again.textContent = "Checking…";
+    await renderAdminSelf(); renderLiveUsers(); renderGlobalPlayers();
+    return;
+  }
+  const b = e.target.closest("[data-copy-val]"); if (b) copyVal(b);
+});
 
 /* ---------- Account UI & init ---------- */
 function updateAccountUI() {
@@ -6011,6 +6570,10 @@ function updateAccountUI() {
                           : "You look offline, so this starts a demo session on this device only. Real accounts need the internet. Staff? Type /admin.")
     : "Demo mode: paste your Supabase keys in app.js to enable accounts & multiplayer. Staff? Type /admin.";
   $("#authSubmit").textContent = sb ? (authMode === "signup" ? "Create account ↗" : "Sign in ↗") : "Start demo session ↗";
+  // the admin page is open and somebody signed in or out: its first panel is about another account now. (Only then: this
+  // function also runs when a save arrives from the account, and the panel must not be redrawn under the owner's hands
+  // while he is copying its line.)
+  if (currentPage === "admin" && adminSelfFor !== (sessionUser?.id || "")) setTimeout(renderAdminSelf, 0);
   heartbeat();
 }
 buildEmojiRow();
