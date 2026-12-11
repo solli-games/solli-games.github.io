@@ -658,3 +658,122 @@ body.light .chess-3d{background:radial-gradient(ellipse at 50% 58%,rgba(255,255,
   .bm-cam{position:fixed;top:54px;right:max(12px,env(safe-area-inset-right));flex-direction:column;align-items:flex-end;gap:5px;margin:0;z-index:6}
   .bm-cb{min-width:40px;min-height:30px;padding:3px 8px}.bm-cb.bm-cmode{min-width:0;font-size:9px;padding:3px 6px}
 }
+
+/* ---------- v13: Blue Lock menu (career, match options, your own striker), and the controls under the pitch ---------- */
+.bl-modes.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.bl-opts{display:grid;gap:8px;margin:12px 0 0;padding:10px 12px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:#0e1833}
+.bl-opts>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bl-opts>div>span:first-child{flex:0 0 108px;color:#a7b1d2;font-size:11px;font-weight:800;letter-spacing:.5px;text-transform:uppercase}
+.bl-seg{display:inline-flex;flex-wrap:wrap;gap:4px}
+.bl-seg button{min-width:42px;min-height:32px;padding:5px 11px;border:1px solid rgba(255,255,255,.2);border-radius:9px;background:#16244d;color:#dbe4ff;font-size:12px;font-weight:800;cursor:pointer}
+.bl-seg button[aria-pressed="true"]{border-color:#22d3ee;background:#12305a;color:#fff;box-shadow:0 0 0 1px #22d3ee inset}
+.bl-opts select,.bl-custom select,.bl-custom input[type=text],.bl-custom input[type=number]{min-height:32px;padding:4px 8px;border:1px solid rgba(255,255,255,.22);border-radius:9px;background:#0b1430;color:#eef2ff;font:inherit;font-size:12.5px}
+.bl-chk{display:inline-flex;align-items:center;gap:6px;color:#dbe4ff;font-size:12px;cursor:pointer}
+.bl-chk input{width:16px;height:16px;accent-color:#22d3ee}
+.bl-sum{margin:9px 2px 0;color:#bfdbfe;font-size:12px;line-height:1.6}
+.bl-pick-line{margin:12px 2px 0;color:#eef2ff;font-size:12.5px;font-weight:800}
+.bl-custom{margin:10px 0 0;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:#0e1833;color:#dbe4ff}
+.bl-custom summary{padding:10px 12px;font-size:12.5px;font-weight:800;cursor:pointer;color:#eef2ff}
+.bl-cgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:0 10px 10px}
+.bl-cbox{padding:10px;border:1px solid rgba(255,255,255,.1);border-radius:11px;background:#101a38;font-size:12px;line-height:1.5}
+.bl-cbox h4{margin:0 0 6px;font-size:12.5px;color:#fff}
+.bl-cbox p{margin:8px 0 4px;color:#a7b1d2;font-size:11px}
+.bl-cbox label{display:flex;align-items:center;gap:6px;margin:4px 0;color:#a7b1d2;font-size:11px}
+.bl-cbox label input,.bl-cbox label select{flex:1;min-width:0}
+.bl-cbox label input[type=number]{flex:0 0 64px}
+.bl-cbox small{display:block;margin-top:4px;color:#bfdbfe;font-size:11px}
+.bl-me{display:flex;align-items:center;gap:10px}
+.bl-me>div{flex:1;min-width:0}
+.bl-face.bl-big{width:64px;height:80px;image-rendering:pixelated;flex:none}
+.bl-sw{display:flex;flex-wrap:wrap;gap:5px}
+.bl-sw button{width:26px;height:26px;border-radius:8px;border:2px solid rgba(255,255,255,.25);cursor:pointer;padding:0}
+.bl-sw button[aria-pressed="true"]{border-color:#fff;box-shadow:0 0 0 2px #22d3ee}
+.bl-picks{display:flex;flex-wrap:wrap;gap:4px}
+.bl-picks button{padding:4px 8px;border:1px solid rgba(255,255,255,.2);border-radius:999px;background:#16244d;color:#dbe4ff;font-size:11px;cursor:pointer}
+.bl-picks button[aria-pressed="true"]{border-color:#4ade80;background:#14532d;color:#fff}
+.bl-picks button i{font-style:normal;font-weight:900;color:#bbf7d0}
+.bl-career{margin:12px 0 0;color:#dbe4ff;font-size:12.5px;line-height:1.6}
+.bl-career h3{margin:0;font-size:15px;color:#fff}
+.bl-career h4{margin:0 0 4px;font-size:13px;color:#fff}
+.bl-career h4 small{margin-left:8px;color:#fde047;font-weight:700}
+.bl-chead{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:#0e1833}
+.bl-chead .bl-face{width:48px;height:60px;image-rendering:pixelated;flex:none}
+.bl-chead p{margin:2px 0 6px;color:#a7b1d2;font-size:11.5px}
+.bl-chead>div{flex:1;min-width:0}
+.bl-xp{height:7px;border-radius:99px;background:#1e293b;overflow:hidden}
+.bl-xp i{display:block;height:100%;background:linear-gradient(90deg,#22d3ee,#4ade80)}
+.bl-next{margin:10px 0 0;padding:12px;border:1px solid #22d3ee;border-radius:13px;background:#12305a;text-align:center}
+.bl-next p{margin:0 0 10px;color:#dbeafe}
+.bl-ups{margin:10px 0 0;padding:10px 12px;border:1px solid rgba(255,255,255,.14);border-radius:13px;background:#0e1833}
+.bl-up{display:flex;align-items:center;gap:10px;padding:4px 0}
+.bl-up>span:first-child{flex:1;min-width:0}
+.bl-up small{color:#a7b1d2}
+.bl-pips{display:inline-flex;gap:3px}
+.bl-pips i{width:14px;height:8px;border-radius:3px;background:#1e293b}
+.bl-pips i.on{background:#4ade80}
+.bl-up button{width:32px;height:32px;border-radius:9px;border:1px solid rgba(255,255,255,.3);background:#16244d;color:#fff;font-size:18px;font-weight:900;cursor:pointer}
+.bl-up button:disabled{opacity:.35;cursor:default}
+.bl-stages{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;margin:10px 0 0;padding:0;list-style:none}
+.bl-stages li{display:flex;align-items:baseline;gap:6px;padding:4px 8px;border-radius:9px;background:#0e1833;font-size:11.5px;color:#a7b1d2}
+.bl-stages li i{font-style:normal;flex:0 0 16px}
+.bl-stages li b{color:#eef2ff}
+.bl-stages li span{margin-left:auto;font-size:10.5px;text-align:right}
+.bl-stages li.done b{color:#86efac}
+.bl-stages li.next{box-shadow:0 0 0 1px #22d3ee inset;background:#12305a}
+.bl-stages li.locked{opacity:.6}
+.bl-cfoot{display:flex;justify-content:flex-end;margin:10px 0 0}
+.bm-keys{display:flex;flex-wrap:wrap;justify-content:center;gap:5px 12px;margin:9px 0 0;padding:8px 10px;border:1px solid rgba(255,255,255,.14);border-radius:11px;background:#0b1430;color:#dbe4ff;font-size:11.5px;line-height:1.5;user-select:none;-webkit-user-select:none}
+.bm-keys span{white-space:nowrap}
+.bm-keys kbd{display:inline-block;min-width:20px;margin:0 1px;padding:1px 6px;border:1px solid rgba(255,255,255,.35);border-bottom-width:2px;border-radius:6px;background:#1b2a57;color:#fff;font:800 11px/1.5 ui-monospace,Consolas,monospace;text-align:center}
+.bm-keys i{font-style:normal;color:#bfdbfe}
+.bm-keys b{color:#fff}
+.bm-btns{display:grid;grid-template-columns:auto auto;align-items:end;justify-items:center;gap:8px 10px}
+.bm-btn.bm-small{width:64px;height:64px;font-size:10px;background:#1b2a57}
+@media(max-width:720px){.bl-cgrid{grid-template-columns:minmax(0,1fr)}.bl-stages{grid-template-columns:minmax(0,1fr)}.bl-opts>div>span:first-child{flex-basis:100%}.bl-modes.three{gap:6px}.bl-modes.three .bl-mode{padding:9px 4px}.bl-modes.three .bl-mode small{font-size:9.5px}}
+@media(orientation:landscape) and (max-height:520px){
+  .bm-keys{display:none}
+  .bm-btns{grid-template-columns:auto auto;gap:6px}
+  .bm-btn.bm-small{width:52px;height:52px;font-size:9px}
+  .bl-stage:has(.bm-pad) .bl-log{padding:0 172px 0 124px}
+}
+
+/* ---------- v13: the chess ladder (ten levels with stars) ---------- */
+.ch-ladder{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin:12px 0 6px}
+.ch-lv{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:44px;padding:4px 0;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--muted);cursor:pointer}
+.ch-lv b{font-size:13px;line-height:1.2}
+.ch-lv i{min-height:9px;font-style:normal;font-size:8px;letter-spacing:-1px;line-height:1}
+.ch-lv.won i{color:#d99a06}
+.ch-lv.active{border-color:rgba(var(--accent-rgb),.6);background:rgba(var(--accent-rgb),.18);color:var(--text)}
+.ch-lv.locked{opacity:.55;cursor:not-allowed}
+.ch-lvnote{margin:0 0 10px;color:var(--muted);font-size:11.5px;line-height:1.5;text-align:center}
+@media(max-width:420px){.ch-ladder{grid-template-columns:repeat(5,minmax(0,1fr))}}
+
+/* ---------- v13: six more games ---------- */
+.arc-canvas{display:block;width:100%;max-width:min(360px,max(200px,calc((100vh - 310px)*.69)));height:auto;margin:0 auto;border-radius:10px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none}
+.arc-canvas.arc-wide{max-width:min(360px,max(200px,calc((100vh - 310px)*.75)))}
+.runner-btn.arc-side{min-width:56px;padding:12px 0;font-size:16px}
+.game-hint{margin:12px 0 0;text-align:center;color:var(--muted);font-size:11px;line-height:1.7}
+.c4-board{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-width:364px;margin:0 auto;padding:8px;border-radius:14px;background:#1d4ed8;overflow:hidden}
+.c4-cell{position:relative;aspect-ratio:1;min-width:0;padding:0;border:0;border-radius:50%;background:#0b1230;cursor:pointer}
+.c4-cell:disabled{cursor:default}
+.c4-cell i{position:absolute;inset:0;border-radius:50%}
+.c4-cell.p1 i{background:radial-gradient(circle at 35% 30%,#fca5a5,#ef4444 55%,#b91c1c)}
+.c4-cell.p2 i{background:radial-gradient(circle at 35% 30%,#fef08a,#facc15 55%,#ca8a04)}
+.c4-cell.drop i{animation:c4drop .34s cubic-bezier(.35,0,.75,1.25)}
+.c4-cell.win i{box-shadow:0 0 0 3px #fff inset,0 0 14px #fff}
+@keyframes c4drop{from{transform:translateY(calc(var(--r,1)*-112% - 40%))}to{transform:none}}
+.ms-grid{display:grid;gap:2px;margin:0 auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--panel);touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.ms-cell{aspect-ratio:1;min-width:0;padding:0;border:1px solid rgba(var(--accent-rgb),.35);border-radius:5px;background:rgba(var(--accent-rgb),.2);color:var(--text);font:900 14px/1 Segoe UI,Arial,sans-serif;cursor:pointer;-webkit-touch-callout:none}
+.ms-cell.open{border-color:var(--border);background:transparent;cursor:default}
+.ms-cell.n1{color:#60a5fa}.ms-cell.n2{color:#4ade80}.ms-cell.n3{color:#f87171}.ms-cell.n4{color:#c084fc}.ms-cell.n5{color:#fb923c}.ms-cell.n6{color:#22d3ee}.ms-cell.n7{color:#e5e7eb}.ms-cell.n8{color:#cbd5e1}
+body.light .ms-cell.n1{color:#1d4ed8}body.light .ms-cell.n2{color:#15803d}body.light .ms-cell.n3{color:#b91c1c}body.light .ms-cell.n4{color:#7e22ce}body.light .ms-cell.n5{color:#c2410c}body.light .ms-cell.n6{color:#0e7490}body.light .ms-cell.n7{color:#111827}body.light .ms-cell.n8{color:#374151}
+.ms-cell.boom{background:#dc2626;border-color:#dc2626}
+.ms-cell.wrong{background:rgba(220,38,38,.3)}
+.ms-grid[data-cols="12"] .ms-cell{font-size:12px}
+@media(prefers-reduced-motion:reduce){.c4-cell.drop i{animation:none}}
+
+/* ---------- v13: Google's own sign-in button ---------- */
+.gsi-slot{display:flex;justify-content:center;min-height:44px;color-scheme:light}
+.gsi-slot.gsi-off{height:0;min-height:0;overflow:hidden}
+.gsi-other{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:none;color:var(--muted);font-size:11px;text-decoration:underline;cursor:pointer}
+.gsi-other:hover{color:var(--text)}
